@@ -17,6 +17,7 @@ IDLE_WARN_H=${IDLE_WARN_H:-12} # memory pressure が WARN 以上のときの閾�
 # pr-dispatch が起動した指示のまま終わったセッションの閾値 (分)。人は見ていないので、終わったらすぐ止めてメモリを空ける。
 # 人が続きを打てば Orca の prompt (最後の指示) から起動の印が消えて、普通の閾値に戻る。
 AUTO_IDLE_MIN=${AUTO_IDLE_MIN:-10}
+DECISION_IDLE_H=${DECISION_IDLE_H:-168} # Needs decision のカードは、この時間 idle になるまで候補にしない
 EXCLUDE_RE=${EXCLUDE_RE:-}     # 候補にしないパスの正規表現 (「触らない」リストとどちらかに当たれば候補にしない)
 # 状態の根は cleanup-ledger.sh と同じ STATE_ROOT。テストはこの 1 つを一時ディレクトリに向ける。
 STATE_DIR=${STATE_DIR:-"${STATE_ROOT:-$HOME/Library/Application Support}/agent-gc"}
@@ -59,10 +60,10 @@ notify() {
 
 # 3.2 の表。値が欠けたら、どの段でも keep に倒れる。
 judge() {
-    jq -c --argjson idle_h "$IDLE_H" --argjson warn_h "$IDLE_WARN_H" --argjson auto_min "$AUTO_IDLE_MIN" --arg exclude "$EXCLUDE_RE" '
+    jq -c --argjson idle_h "$IDLE_H" --argjson warn_h "$IDLE_WARN_H" --argjson dec_h "$DECISION_IDLE_H" --argjson auto_min "$AUTO_IDLE_MIN" --arg exclude "$EXCLUDE_RE" '
         (if .orca.auto == true then $auto_min / 60 elif (.pressure // 0) >= 2 then $warn_h else $idle_h end) as $th
         | [.orca.sub_states[]? | select(. != "done" and . != "idle")] as $sub
-        | .threshold_h = $th
+        | .threshold_h = (if .orca.workspace_status == "needs-decision" then [$th, $dec_h] | max else $th end)
         | .reason = (
             if .readable != true then "unreadable"
             elif .status != "idle" then "status=\(.status)"
@@ -72,7 +73,7 @@ judge() {
             elif .orca.state != "done" then "orca \(.orca.state)"
             elif ($sub | length) > 0 then "orca-sub \($sub[0])"
             elif (.orca.workspace_status | type) != "string" then "orca-incomplete"
-            elif .orca.workspace_status == "needs-decision" then "needs-decision"
+            elif .orca.workspace_status == "needs-decision" and .idle_sec < $dec_h * 3600 then "needs-decision"
             elif .bg_shell == true then "bg-shell"
             elif .bg_shell != false then "bg-unknown"
             elif $exclude != "" and ((.path // "") | test($exclude)) then "excluded"

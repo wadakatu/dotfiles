@@ -17,7 +17,7 @@ fail=0
 # 設定ファイルは存在しないパスに向ける (scan が読む。向け忘れると実物の ~/.config/worktree-gc.env の規則で動く)。
 export STATE_ROOT="$base/root" CLEANUP_KEEP="$base/keep" CLAUDE_CONFIG_DIR="$base/claude" \
     LOG="$base/agent-gc.log" FAKE="$base/fake" WORKTREE_GC_CONFIG="$base/no-config/worktree-gc.env"
-unset STATE_DIR EXCLUDE_RE DRY_RUN IDLE_H IDLE_WARN_H AUTO_IDLE_MIN RULE_session_autostop
+unset STATE_DIR EXCLUDE_RE DRY_RUN IDLE_H IDLE_WARN_H AUTO_IDLE_MIN DECISION_IDLE_H RULE_session_autostop
 : >"$CLEANUP_KEEP"
 
 # 候補になる材料。各ケースはここから 1 か所だけ変える。
@@ -47,7 +47,8 @@ judge "subagent が working" "orca-sub working" '.orca.sub_states = ["idle", "wo
 judge "subagent の状態が欠けていたら残す" "orca-sub null" '.orca.sub_states = [null, "working"]'
 judge "subagent が idle と done だけなら候補" null '.orca.sub_states = ["idle", "done"]'
 judge "workspace_status が無い" orca-incomplete 'del(.orca.workspace_status)'
-judge "needs-decision" needs-decision '.orca.workspace_status = "needs-decision"'
+judge "needs-decision は 167h なら残す" needs-decision '.orca.workspace_status = "needs-decision" | .idle_sec = 601200'
+judge "needs-decision でも 168h で候補" null '.orca.workspace_status = "needs-decision" | .idle_sec = 604800'
 judge "子孫にシェルが居る" bg-shell '.bg_shell = true'
 judge "bg_shell が無い" bg-unknown 'del(.bg_shell)'
 judge "status=shell も残す" "status=shell" '.status = "shell"'
@@ -865,6 +866,13 @@ reset "auto-on-needs-decision: needs-decision の worktree は送らない"
 proc 101 claude /w/a "" SID-1
 echo needs-decision >"$FAKE/procs/101/ws"
 auto_kept needs-decision
+
+reset "auto-on-needs-decision-stale: DECISION_IDLE_H を超えた needs-decision は送る"
+proc 101 claude /w/a "" SID-1
+echo needs-decision >"$FAKE/procs/101/ws"
+DECISION_IDLE_H=50 auto on
+check "101 に送る" sent 101
+check "台帳の規則は DECISION_IDLE_H の閾値" grep -qF 'idle 100h >= 50h' "$ledger"
 
 reset "auto-on-waiting: 記録が waiting なら送らない"
 proc 101 claude /w/a "" SID-1
