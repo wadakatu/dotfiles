@@ -34,6 +34,7 @@ description: 実装が一区切りつき、変更をレビューに出す段階�
     - **リポジトリに `.github/PULL_REQUEST_TEMPLATE.md` や直近 PR から読み取れるタイトル規約がある場合はそちらが最優先**で、下記の既定は使わない。テンプレートの条件付きセクション（migration チェックリスト等）は該当時に必ず埋める
     - タイトルは既定でプロジェクト指定の言語 + 種別プレフィックス: `Bugfix:` / `Refactoring:` / `New Feature:` / `Incident:` / `Document:`
     - draft で出したときは、ユーザーへの報告に draft にした理由と、ready にする条件を書く
+    - リポジトリで auto-merge が使えるとき（`gh api repos/<owner/repo> --jq .allow_auto_merge` が true）は、報告の最後に人がそのまま実行できる 1 行を添える: `gh pr merge <番号> -R <owner/repo> --auto --<方法>`（draft なら先頭に `gh pr ready <番号> -R <owner/repo> &&`）。方法はリポジトリの規約、無ければ直近のマージに合わせる。自分では実行しない
 
 7. **Orca への書き戻し**（Orca が管理する worktree のときだけ）
     - `orca worktree current --json` が `"ok": true` のときに、次の 2 つを実行する
