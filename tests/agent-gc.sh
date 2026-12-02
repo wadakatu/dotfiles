@@ -17,7 +17,7 @@ fail=0
 # 設定ファイルは存在しないパスに向ける (scan が読む。向け忘れると実物の ~/.config/worktree-gc.env の規則で動く)。
 export STATE_ROOT="$base/root" CLEANUP_KEEP="$base/keep" CLAUDE_CONFIG_DIR="$base/claude" \
     LOG="$base/agent-gc.log" FAKE="$base/fake" WORKTREE_GC_CONFIG="$base/no-config/worktree-gc.env"
-unset STATE_DIR EXCLUDE_RE DRY_RUN IDLE_H IDLE_WARN_H RULE_session_autostop
+unset STATE_DIR EXCLUDE_RE DRY_RUN IDLE_H IDLE_WARN_H AUTO_IDLE_MIN RULE_session_autostop
 : >"$CLEANUP_KEEP"
 
 # 候補になる材料。各ケースはここから 1 か所だけ変える。
@@ -52,6 +52,11 @@ judge "子孫にシェルが居る" bg-shell '.bg_shell = true'
 judge "bg_shell が無い" bg-unknown 'del(.bg_shell)'
 judge "status=shell も残す" "status=shell" '.status = "shell"'
 judge "EXCLUDE_RE" excluded '.path = "/w/skip/x"'
+judge "自動起動は 11 分で候補" null '.idle_sec = 660 | .orca.auto = true'
+judge "自動起動でも 9 分は残す" "idle 0h" '.idle_sec = 540 | .orca.auto = true'
+judge "自動起動でなければ 11 分は残す" "idle 0h" '.idle_sec = 660'
+judge "自動起動でも needs-decision は残す" needs-decision '.orca.auto = true | .orca.workspace_status = "needs-decision"'
+judge "自動起動でも子孫にシェルが居れば残す" bg-shell '.idle_sec = 660 | .orca.auto = true | .bg_shell = true'
 
 prompt() { # prompt <説明> <agent> <0=空 / 1=空でない> <端末の末尾>
     printf '%s\n' "$4" | bash "$script" prompt-empty "$2"
@@ -100,6 +105,7 @@ case "$*" in
 esac
 EOF
 # worktree ps は 1 本ずつ別の worktree に置き、procs/<pid>/ws があればそれを workspaceStatus にする。
+# procs/<pid>/prompt と last は、Orca が返す最後の指示と最後の発言。
 # terminal list は、on_list があればそれを流してから返す (判定の後に状態が変わったセッションを作る)。
 # send は送った端末を控え、stuck の無いプロセスを終わらせる。終わったプロセスの sessions/<pid>.json は本物と同じく消す
 # (ID を /exit の前に控えていないと、戻し方から ID が落ちる)。on_send があれば、送った後にそれを流す。
@@ -113,7 +119,8 @@ case "$1 $2" in
     "worktree ps")
         for d in "$FAKE"/procs/*; do
             [ -d "$d" ] && jq -n --arg p "p${d##*/}" --arg ws "$(cat "$d/ws" 2>/dev/null || echo in-review)" \
-                '{workspaceStatus: $ws, agents: [{paneKey: $p, state: "done"}]}'
+                --arg q "$(cat "$d/prompt" 2>/dev/null)" --arg m "$(cat "$d/last" 2>/dev/null)" \
+                '{workspaceStatus: $ws, agents: [{paneKey: $p, state: "done", prompt: $q, lastAssistantMessage: $m}]}'
         done | jq -s '{result: {truncated: false, worktrees: .}}' ;;
     "terminal list")
         [ ! -f "$FAKE/on_list" ] || bash "$FAKE/on_list"
@@ -251,6 +258,36 @@ check_restore "戻し方は cd と、許可した引数だけと --resume ID (�
     "$(printf '%s\n' cd /w/a claude --plugin-dir "$base/plug dir" --plugin-dir "$base/p2" --model opus --effort high --resume SID-1)"
 check "--prefill も位置引数も戻し方に入らない" absent 'prefill|some-command|example\.test'
 
+# 15 分前から idle のセッション。止めるのは pr-dispatch の指示のまま、質問でない発言で終わった 111 だけ。
+reset "pr-dispatch の自動起動"
+for p in 111 112 113 114 115 116 117 118 119; do
+    proc "$p" claude "/w/auto$p" "" "SID-$p"
+    jq --argjson at "$((($(date +%s) - 900) * 1000))" '.statusUpdatedAt = $at' "$CLAUDE_CONFIG_DIR/sessions/$p.json" >"$base/s.json" &&
+        mv "$base/s.json" "$CLAUDE_CONFIG_DIR/sessions/$p.json"
+    # Orca が返す形 (改行を詰めた 1 行)
+    echo "/sync-pr https://github.com/o/r/pull/1 (pr-dispatch による自動起動 1700000000。人は見ていない" >"$FAKE/procs/$p/prompt"
+    echo "push しました。" >"$FAKE/procs/$p/last"
+done
+echo "続けて" >"$FAKE/procs/112/prompt"
+printf '%s\n' "どちらにしますか？" "" >"$FAKE/procs/113/last"
+: >"$FAKE/procs/114/last"
+printf '/issue-worker 7 --approved-at 2026-01-01T00:00:00Z\n\n(pr-dispatch による自動起動 1700000000。人は見ていない)\n' >"$FAKE/procs/116/prompt"
+echo "/review x (pr-dispatch による自動起動 1700000000。人は見ていない) を調べて" >"$FAKE/procs/118/prompt"
+{ for _ in $(seq 3600); do printf '😀'; done; echo; echo "完了しました。"; } >"$FAKE/procs/119/last"
+{ head -c 7000 /dev/zero | tr '\0' 'a'; echo; echo "完了しました。"; } >"$FAKE/procs/117/last"
+echo "このログの (pr-dispatch による自動起動 1700000000。人は見ていない) を調べて" >"$FAKE/procs/115/prompt"
+bash "$script" stop 111 112 113 114 115 116 117 118 119 >/dev/null 2>&1
+check "終わった自動起動は 15 分で止める" sent 111
+check "規則に自動起動と分" grep -qF "pr-dispatch の自動起動 idle 15m >= 10m" "$ledger"
+check "人が続きを打ったものは止めない" not_sent 112
+check "最後が質問なら止めない" not_sent 113
+check "最後の発言が取れなければ止めない" not_sent 114
+check "印を引用しただけの指示は止めない" not_sent 115
+check "改行の詰まっていない指示でも止める" sent 116
+check "切り詰められうる長さの発言なら止めない" not_sent 117
+check "pr-dispatch の作らない指示で印を引用しても止めない" not_sent 118
+check "長さは UTF-16 で数える" not_sent 119
+
 # ID が無いと会話記録を引けず、予約を作ったかが分からない (sched-unknown)。
 reset "Claude の ID が無ければ送らない"
 proc 102 claude /w/b "" ""
@@ -295,7 +332,7 @@ proc 112 claude /w/g2 "--plugin-dir $base/p2 --model opus --resume OLD" SID-G2
 proc 113 claude /w/g3 "-r OLD --effort high" SID-G3
 proc 114 claude /w/g4 "--resume OLD fix it --model evil" SID-G4
 proc 115 claude /w/g5 "--resume --model opus" SID-G5
-bash "$script" stop 111 112 113 114 115 >/dev/null 2>&1
+bash "$script" stop 111 112 113 114 115 116 117 >/dev/null 2>&1
 check "台帳に 5 行" ledger_lines 5
 check_restore_at "--resume <ID> の後ろの引数を拾う" /w/g1 "$(printf '%s\n' cd /w/g1 claude --plugin-dir "$base/p2" --model opus --resume SID-G1)"
 check_restore_at "台帳が出した形 (--resume が最後) も同じ" /w/g2 "$(printf '%s\n' cd /w/g2 claude --plugin-dir "$base/p2" --model opus --resume SID-G2)"
