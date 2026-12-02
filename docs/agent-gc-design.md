@@ -5,6 +5,7 @@
   止め方を「Orca の端末に `/exit` を送り、エージェント自身に終わってもらう」に変え、ユーザーの承認を得た。
 - v3（#187）: 自動で止める前の柵。巡回を origin/main の写しに替え、子孫のシェルと予約を作ったセッションを残し、送る直前に記録と入力欄を確かめ直し、台帳に戻らないものを書く。
 - v4（#188）: 巡回の中で止める。規則 `session_autostop`（`RULE_session_autostop=off|list|on`、既定 off）で有効にし、`stop` と同じ手順を通す（5.1）。
+- v5: Needs decision のカードも、idle が `DECISION_IDLE_H`（既定 168h）を超えたら候補にする。判断待ちのまま 1 週間以上放置されたセッションがメモリを持ち続けていたため。
 
 材料の出典：
 
@@ -133,7 +134,7 @@ stdin から 1 セッション 1 行の JSON を受け取り、`reason` を足�
 | 6 | このペインのエージェントの `state != "done"` | `orca <state>` |
 | 7 | subagent に、`done`・`idle` 以外がある | `orca-sub <state>` |
 | 8 | `workspace_status` が文字列でない | `orca-incomplete` |
-| 9 | `workspace_status == "needs-decision"` | `needs-decision` |
+| 9 | `workspace_status == "needs-decision"` かつ `idle_sec < DECISION_IDLE_H`（168h） | `needs-decision` |
 | 10 | `bg_shell` が `true`。`false` 以外（欠け）も残す | `bg-shell` / `bg-unknown` |
 | 11 | パスが `EXCLUDE_RE` に合う | `excluded` |
 
@@ -246,7 +247,7 @@ Orca のタブは閉じない。シェルが残るので、表示された `clau
 - **agent-resume**：
   - 今の起動の印で、プロセスが無いものは「普通に終わったセッション」として 3 分以内に消される。`/exit` で終わったセッションも、この経路に乗る。agent-gc は印に触らない。
   - ponytail：止めてから 3 分以内に Mac を再起動すると、そのセッションが再開されてしまう。手で `/exit` したときと同じ挙動なので、そのままにする。
-  - Needs decision の開き直しとは重ならない。needs-decision は表の 9 で keep になるため。
+  - Needs decision の開き直しとは重ならない。開き直すのは端末が 1 つも無いカードだけで、`/exit` を送っても端末のタブは残るため。168h を超えて止めたカードも、タブが残っている間は開き直されない。人が最後のタブを閉じると、そのセッションで 1 回だけ開き直される（agent-resume の `orphans.tsv`）。
 - **worktree-gc**：PR がマージされた worktree を消すので、その中のセッションも消える。agent-gc は「PR は進行中だが、セッションは放置」の分を担う。
 - **memory-maintenance**：関係しない。書き方（ログ、`DRY_RUN`、`notify()`、PATH、`LC_ALL`）だけを合わせる。
 
