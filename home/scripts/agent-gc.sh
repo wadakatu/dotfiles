@@ -14,6 +14,9 @@ export LC_ALL=C
 
 IDLE_H=${IDLE_H:-24}           # この時間 idle なら候補
 IDLE_WARN_H=${IDLE_WARN_H:-12} # memory pressure が WARN 以上のときの閾値
+# pr-dispatch が起動した指示のまま終わったセッションの閾値 (分)。人は見ていないので、終わったらすぐ止めてメモリを空ける。
+# 人が続きを打てば Orca の prompt (最後の指示) から起動の印が消えて、普通の閾値に戻る。
+AUTO_IDLE_MIN=${AUTO_IDLE_MIN:-10}
 EXCLUDE_RE=${EXCLUDE_RE:-}     # 候補にしないパスの正規表現 (「触らない」リストとどちらかに当たれば候補にしない)
 # 状態の根は cleanup-ledger.sh と同じ STATE_ROOT。テストはこの 1 つを一時ディレクトリに向ける。
 STATE_DIR=${STATE_DIR:-"${STATE_ROOT:-$HOME/Library/Application Support}/agent-gc"}
@@ -56,8 +59,8 @@ notify() {
 
 # 3.2 の表。値が欠けたら、どの段でも keep に倒れる。
 judge() {
-    jq -c --argjson idle_h "$IDLE_H" --argjson warn_h "$IDLE_WARN_H" --arg exclude "$EXCLUDE_RE" '
-        (if (.pressure // 0) >= 2 then $warn_h else $idle_h end) as $th
+    jq -c --argjson idle_h "$IDLE_H" --argjson warn_h "$IDLE_WARN_H" --argjson auto_min "$AUTO_IDLE_MIN" --arg exclude "$EXCLUDE_RE" '
+        (if .orca.auto == true then $auto_min / 60 elif (.pressure // 0) >= 2 then $warn_h else $idle_h end) as $th
         | [.orca.sub_states[]? | select(. != "done" and . != "idle")] as $sub
         | .threshold_h = $th
         | .reason = (
@@ -192,12 +195,22 @@ collect() {
             --argjson pressure "$pressure" --arg path "$path" --arg term "$term" --arg wt "$wt" \
             --arg pane "$pane" --argjson orca_ok "$orca_ok" --argjson o "$orca_json" --arg sid "$sid" --arg bg "$bg" '
             ([$o.result.worktrees[]? as $w | $w.agents[]? | select($pane != "" and .paneKey == $pane)
-              | {state, workspace_status: $w.workspaceStatus}] | first) as $a
+              | {state, workspace_status: $w.workspaceStatus,
+                 # pr-dispatch が起動した指示のまま、質問でない発言で終わったか。Orca の prompt は最後の指示を、改行を詰めて
+                 # 先頭 200 文字に切ったもの (実測)。pr-dispatch.sh の指示は "/<skill> <PR の URL か issue の番号と承認時刻>" の後に "(<launch_mark>…" が続く。
+                 # 人が続きを打てば prompt が変わって外れる。最後の発言が質問なら pr-dispatch が「要確認」を付けて人を待つ
+                 # (looks_like_question と同じ、最終行が疑問符で終わる)。発言が取れない、または Orca が切り詰める長さ
+                 # (8,000 UTF-16) に近く末尾が分からないときも外す (普通の閾値で扱う)。
+                 auto: (((.prompt // "") | test("^(/(sync-pr|fix-ci|review-pr-comments) https://github\\.com/[^ ]+/pull/[0-9]+|/issue-worker [0-9]+ --approved-at [^ ]+)\\s+\\(pr-dispatch による自動起動 [0-9]+。"))
+                        and ((.lastAssistantMessage // "") | [explode[] | if . > 65535 then 2 else 1 end] | add // 0 | . < 7000)
+                        and ([(.lastAssistantMessage // "") | splits("\n") | select(test("\\S"))] | last
+                             | . != null and (test("[?？][[:space:]）)」』*]*$") | not)))}] | first) as $a
             | {pid: $pid, agent: $agent, lstart: $lstart, key: $key, readable: $readable, sid: $sid,
                status: $status, idle_sec: (if $ts == "" then null else $now - ($ts | tonumber) end),
                pressure: $pressure, path: $path, term: $term, worktree: $wt,
                bg_shell: (if $bg == "true" then true elif $bg == "false" then false else null end),
                orca: {ok: $orca_ok, found: ($a != null), state: $a.state, workspace_status: $a.workspace_status,
+                      auto: $a.auto,
                       sub_states: [$o.result.worktrees[]?.agents[]? | select($pane != "" and .parentPaneKey == $pane) | .state]}}'
     done
 }
@@ -530,7 +543,8 @@ stop_each() { # stop_each <manual|list|on> <行>
         # 注記は # のコメントにしない。対話の zsh は既定で interactive_comments が無効なので、貼ると # 以降が
         # 引数として渡り、再開のときに次のターンとして実行される。: は引数を読み捨てるだけなので bash でも zsh でも無害。
         [ -n "$sid" ] || restore=": 一覧から選ぶ; $restore"
-        rule="idle $(jq -r '.idle_sec / 3600 | floor' <<<"$row")h >= $(jq -r '.threshold_h' <<<"$row")h"
+        rule=$(jq -r 'if .orca.auto == true then "pr-dispatch の自動起動 idle \(.idle_sec / 60 | floor)m >= \(.threshold_h * 60 | round)m"
+            else "idle \(.idle_sec / 3600 | floor)h >= \(.threshold_h)h" end' <<<"$row")
         [ "$(jq -r '.pressure // 0' <<<"$row")" -ge 2 ] && rule="$rule (memory pressure WARN)"
         # on の巡回は、送ってから台帳に書くまで最大 20 秒待つ。その間に巡回が止まっても戻し方が残るよう、先にログに書く。
         # log は date を呼ぶので、(a)・(b) の確認より前に置く (確認の後は外部コマンドを挟まずに送る)。
