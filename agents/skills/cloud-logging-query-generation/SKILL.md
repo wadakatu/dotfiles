@@ -17,7 +17,8 @@ load-balancer pitfalls, and every service reference except Cloud Run and audit
 logs; rewrote the description, the rule for missing values (ask or look them
 up; no output-only rule), the fallback for services without a reference file
 and the SEARCH guidance (whole-token match; zero results are not proof of
-absence); added "Running the query". `references/api_reference.md` and
+absence) and the service-reference reading rules (plain wording instead of
+MUST); added "Running the query". `references/api_reference.md` and
 `references/query_cloud_run.md` carry their own change notes;
 `references/query_audit_logs.md` is unmodified.
 
@@ -57,12 +58,10 @@ Operators, NULL handling, SEARCH, and Regex.
 
 ## Service reference files
 
-Before generating a query, you MUST read the examples for the specific service.
-LQL schemas and `resource.type` values are service-specific. **Do not stop
-reading after finding the Base Schema in the file. You must verify if there are
-specific requirements for state tracking (like `previousState`) or
-resource-specific log IDs detailed in the paragraphs or specific query examples
-below the schema block.**
+Before generating a query, read the examples for the specific service, because
+LQL schemas and `resource.type` values are service-specific. Read past the Base
+Schema: the paragraphs and examples below it carry state-tracking fields (like
+`previousState`) and resource-specific log IDs.
 
 **For the following services, read the exact file listed:**
 
@@ -82,7 +81,7 @@ links"); if neither covers it, follow "Handling Unknown Schemas" below.
 2.  **Audit and Admin Logs:** If the user asks for audit logs, admin logs, API
     logs, or logs about who created, updated, deleted, read, or accessed a
     resource:
-    *   You MUST read
+    *   Read
         [references/query_audit_logs.md](references/query_audit_logs.md) for the
         correct `protoPayload` schema paths and common examples.
     *   If a specific example is not listed, guess the `protoPayload.methodName`
