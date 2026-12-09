@@ -219,7 +219,7 @@ PR はスクリプトが決まった手順で作る。エージェントには�
 変更
 - `agents/claude/CLAUDE.md`（「メモリ」節と import）、`agents/claude/settings.json`（`additionalDirectories`）、`home/default.nix`（imports）、`home/agent-skills.nix`（rules の symlink）、`agents/skills/memory-triage/SKILL.md`（自動保守が日次で回っている旨の 1 行）、`README.md`（自動化の表、運用コマンド、巻き戻し）、`.github/workflows/nix.yml`（テストの 1 ステップ）。
 
-反映には `darwin-rebuild switch` と、`~/.claude` への手動コピー（CLAUDE.md、settings.json）が要る。どちらもユーザーが実行する。
+反映には `darwin-rebuild switch` と、`~/.claude` への手動コピー（settings.json。CLAUDE.md は 2026-12 から live-sync.sh が置く）が要る。どちらもユーザーが実行する。
 
 ## 6. 状態（`~/Library/Application Support/memory-maintenance/`）
 

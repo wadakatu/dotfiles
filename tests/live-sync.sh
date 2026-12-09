@@ -31,6 +31,7 @@ commit() { # commit <メッセージ> : home/scripts と agents に 1 行足し�
     echo "echo $1" >"$repo/home/scripts/hello.sh"
     echo "$1" >"$repo/agents/skills/demo/SKILL.md"
     echo "$1" >"$repo/agents/claude/rules/r.md"
+    echo "$1" >"$repo/agents/claude/CLAUDE.md"
     echo "$1" >"$repo/outside.txt" # 取り出す対象の外
     git -C "$repo" add -A
     git -C "$repo" commit -q -m "$1"
@@ -168,6 +169,89 @@ rm -f "$repo/.git/FETCH_HEAD"
 out=$(bash "$script" "$repo" "$live")
 check "しばらく fetch していなければ fetch して新しい版にする" [ "$out" = "$live/$sha7" ]
 check "current が進む" points_to "$sha7"
+
+# ---- ~/.claude/CLAUDE.md を置く (3 つ目の引数) ----
+git -C "$repo" reset -q --hard origin/main # 上の fetch のケースで、リモートだけが進んでいる
+cm="$base/claude-home/CLAUDE.md"
+sync3() { LIVE_SYNC_NO_FETCH=1 bash "$script" "$repo" "$live" "${1:-$cm}"; }
+inode() { ls -i "$1" | awk '{print $1}'; }
+no_cm_leftover() { [ -z "$(find "$base/claude-home" -name '*.tmp.*')" ]; }
+
+CASE="CLAUDE.md の置き先を指定しない"
+check "ここまでの 2 引数の実行は置き先を作らない" [ ! -e "$base/claude-home" ]
+
+CASE="CLAUDE.md を置く"
+commit c1
+out=$(sync3)
+check "取り出したパスを出力する" [ "$out" = "$live/$(git -C "$repo" rev-parse origin/main)" ]
+check "置き先のディレクトリが無くても置く" [ -f "$cm" ]
+check "origin/main の中身" [ "$(cat "$cm")" = "c1" ]
+check "symlink ではない" [ ! -L "$cm" ]
+check "hard link ではない" [ -n "$(find "$cm" -links 1)" ]
+check "読み取り専用" [ ! -w "$cm" ]
+check "一時ファイルが残らない" no_cm_leftover
+
+CASE="CLAUDE.md が変わらない 2 回目"
+before=$(inode "$cm")
+sync3 >/dev/null
+check "置き換えない" [ "$(inode "$cm")" = "$before" ]
+check ".bak を作らない" [ ! -e "$cm.bak" ]
+
+CASE="CLAUDE.md の origin/main が進む"
+commit c2
+sync3 >/dev/null
+check "新しい中身になる" [ "$(cat "$cm")" = "c2" ]
+check "自分が置いた版からの更新では .bak を作らない" [ ! -e "$cm.bak" ]
+check "読み取り専用のまま" [ ! -w "$cm" ]
+
+CASE="CLAUDE.md が手元で編集されていた"
+chmod u+w "$cm"
+echo local >"$cm"
+sync3 >/dev/null 2>"$base/err"
+check "同期は成功する" [ $? -eq 0 ]
+check "origin/main の中身に戻る" [ "$(cat "$cm")" = "c2" ]
+check "編集した内容を .bak に残す" [ "$(cat "$cm.bak")" = "local" ]
+check "WARN を出す" grep -q WARN "$base/err"
+
+CASE="origin/main に CLAUDE.md が無い"
+git -C "$repo" rm -q agents/claude/CLAUDE.md
+git -C "$repo" commit -q -m no-claude-md
+git -C "$repo" push -q origin HEAD:main
+git -C "$repo" fetch -q origin main
+sync3 >/dev/null
+check "同期は成功する" [ $? -eq 0 ]
+check "置いてあるものを消さない" [ "$(cat "$cm")" = "c2" ]
+
+CASE="CLAUDE.md の取り出しの途中で失敗"
+commit c3
+GIT="$base/bin/git-fail-archive" LIVE_SYNC_NO_FETCH=1 bash "$script" "$repo" "$live" "$cm" >/dev/null 2>&1
+check "CLAUDE.md は前の版のまま" [ "$(cat "$cm")" = "c2" ]
+sync3 >/dev/null
+check "次の回で置く" [ "$(cat "$cm")" = "c3" ]
+
+CASE="CLAUDE.md を置けない"
+commit c4
+sha_c4=$(git -C "$repo" rev-parse origin/main)
+mkdir -p "$base/ro"
+chmod a-w "$base/ro"
+out=$(sync3 "$base/ro/sub/CLAUDE.md" 2>"$base/err")
+check "同期は成功する" [ $? -eq 0 ]
+check "取り出したパスを出力する" [ "$out" = "$live/$sha_c4" ]
+check "current は進む" points_to "$sha_c4"
+check "WARN を出す" grep -q WARN "$base/err"
+chmod u+w "$base/ro"
+
+CASE="CLAUDE.md の取り出しの間に origin/main が進む"
+commit c5
+sha_old=$(git -C "$repo" rev-parse origin/main)
+commit c6
+sha_new=$(git -C "$repo" rev-parse origin/main)
+git -C "$repo" update-ref refs/remotes/origin/main "$sha_old"
+RACE_DONE="$base/race-done-cm" RACE_REPO="$repo" RACE_NEW="$sha_new" RACE_SCRIPT="$script" RACE_LIVE="$live" \
+    GIT="$base/bin/git-advance-during-archive" LIVE_SYNC_NO_FETCH=1 bash "$script" "$repo" "$live" "$cm" >/dev/null
+check "割り込みが起きた (テストの前提)" [ -e "$base/race-done-cm" ]
+check "CLAUDE.md は新しい版になる" [ "$(cat "$cm")" = "c6" ]
+check "一時ファイルが残らない" no_cm_leftover
 
 CASE="origin/main が無い"
 git init -q "$base/empty"

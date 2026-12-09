@@ -26,7 +26,7 @@ Nix由来のパッケージと設定は `flake.lock` で固定する。Homebrew 
 | CLI パッケージ | nixpkgs `home.packages` |
 | GUI アプリ | nix-darwin `homebrew.casks` |
 | Dock / Finder / キーボード / スクリーンショット | nix-darwin `system.defaults` |
-| Claude Code の設定 | `agents/claude/` に実体を置き手動コピー（Nix 管理外） |
+| Claude Code の設定 | `agents/claude/` に実体を置き手動コピー（Nix 管理外）。`CLAUDE.md` だけは `origin/main` の写しから自動で置く |
 | Codex の設定 | 手で書いた設定と branch-guard は nix-darwin `environment.etc` で `/etc/codex/`（system 層、`modules/codex.nix`）。`AGENTS.md` は Home Manager の out-of-store symlink。Codex が自分で書く状態は `~/.codex/config.toml` に残す |
 | Claude Code / Codex のスキル | `agents/` に実体を置き、Home Manager がスキルごとに `origin/main` の写しへ symlink（`home/agent-skills.nix`） |
 | Claude Code のエージェント定義と rules | `agents/claude/agents/` と `agents/claude/rules/` を、`origin/main` の写しから `~/.claude/agents` と `~/.claude/rules` へ symlink（`home/agent-skills.nix`）。複数リポジトリの入口になる `orchestrator` は Orca の folder workspace で `claude --agent orchestrator` |
@@ -196,15 +196,20 @@ Claude Code の設定を Nix の `home.file` でシンボリックリンクに�
 | リポジトリ | 配置先 |
 |---|---|
 | `agents/claude/settings.json` | `~/.claude/settings.json`（`settings.private.json` と合成） |
-| `agents/claude/CLAUDE.md` | `~/.claude/CLAUDE.md` |
 | `agents/claude/statusline.py` | `~/.claude/statusline.py` |
 | `agents/claude/hooks/` | `~/.claude/hooks/` |
 
 Codex の設定は手動コピーしない（「Codex の設定」を参照）。
 
+`agents/claude/CLAUDE.md` は手動コピーしない。`home/scripts/live-sync.sh` が `origin/main` の写しから
+`~/.claude/CLAUDE.md` へ読み取り専用の実ファイルで置く（rebuild 時と、LaunchAgent が動くたび）。
+直すときはリポジトリで直してマージする。手元で書き換えていると、`~/.claude/CLAUDE.md.bak` に残してから置き換える。
+rules のように symlink にしないのは、Cowork セッションが symlink の `~/.claude/CLAUDE.md` を読み飛ばすため
+（[Claude Code のドキュメント](https://code.claude.com/docs/en/memory.md)）。この仕組みは各 Mac で 1 回 rebuild すると効く。
+
 ```bash
 mkdir -p ~/.claude/hooks
-cp -f agents/claude/CLAUDE.md agents/claude/statusline.py ~/.claude/
+cp -f agents/claude/statusline.py ~/.claude/
 [ -f ~/.claude/settings.private.json ] || echo '{}' > ~/.claude/settings.private.json
 [ -f ~/.claude/settings.json ] || echo '{}' > ~/.claude/settings.json
 # Orca が ~/.claude/settings.json に直接書く hook (~/.orca/agent-hooks/ を呼ぶもの) は
@@ -368,6 +373,7 @@ memory-maintenance / agent-gc）も同じ値を見るので、クローン先を
 これらの LaunchAgent は作業ツリーのスクリプトを直接は動かさない。`home/run-from-main.nix` の起動スクリプトが
 `home/scripts/live-sync.sh` で `origin/main` の `home/scripts` と `agents` を `~/.local/share/dotfiles-live/<コミット>/` に取り出し、
 その写しを実行する（fetch は 15 分に 1 回まで）。`current` が最新の版を指す symlink で、スキルと rules もここから読む。
+同じ実行で `~/.claude/CLAUDE.md` も写しの版に揃える（「設定（手動コピー）」を参照）。
 取り出しに失敗したときは前の版で動く。古い版は自動では消さないので、溜まったら `current` が指す版以外を手で消す
 （読み取り専用なので `chmod -R u+w` してから）。`live-sync.sh` 自身は nix store から動くので、直したら rebuild が要る。
 checkout でブランチ作業をしていても無人で動くのはマージ済みのスクリプトだけで、

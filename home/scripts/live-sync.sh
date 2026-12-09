@@ -1,8 +1,15 @@
 #!/usr/bin/env bash
 #
 # origin/main の home/scripts と agents を、コミットごとのディレクトリに取り出す。
-#   live-sync.sh <dotfiles の checkout> <取り出し先>
+#   live-sync.sh <dotfiles の checkout> <取り出し先> [<CLAUDE.md の置き先>]
 # 取り出したディレクトリのパスを標準出力に 1 行出す。<取り出し先>/current は最新の版への symlink。
+#
+# 3 つ目の引数があれば、その版の agents/claude/CLAUDE.md を置き先 (~/.claude/CLAUDE.md) へ実ファイルで置く。
+# - symlink にしないのは、Cowork セッションが symlink と hard link の ~/.claude/CLAUDE.md を読み飛ばすため
+#   (https://code.claude.com/docs/en/memory.md)。
+# - 読み取り専用 (0444) で置く。直すのはリポジトリで、マージすれば次の実行で置き換わる。
+#   書き込める状態で中身が違えば、手でコピーしたか手元で直したものなので、<置き先>.bak に残してから置き換える。
+# - 置けなくても WARN だけにして成功で返す。呼び出し元は取り出したパスを使うため。
 #
 # LaunchAgent のスクリプト (home/run-from-main.nix) と、skill・rule・エージェント定義 (home/agent-skills.nix) は
 # ここから読む。作業ツリーがどのブランチに居ても、効くのは main にマージした版になる。
@@ -19,6 +26,7 @@ set -euo pipefail
 
 repo=$1
 live=$2
+claude_md=${3:-}
 git=${GIT:-git}
 
 # fetch は 15 分に 1 回まで。3 分ごとの LaunchAgent が毎回 GitHub に問い合わせないようにする。
@@ -38,8 +46,24 @@ cleanup() {
         rm -rf "$tmp"
     fi
     rm -f "$link"
+    [ -z "$claude_md" ] || rm -f "$claude_md.tmp.$$"
 }
 trap cleanup EXIT
+
+install_claude_md() {
+    local src="$live/$sha/agents/claude/CLAUDE.md"
+    [ -f "$src" ] || return 0
+    cmp -s "$src" "$claude_md" && return 0
+    if [ -e "$claude_md" ] && [ -w "$claude_md" ]; then
+        # ponytail: 別の実行が置き換えた直後に重なると、新しい版を .bak に書く。手元の編集があった回だけの話
+        echo "WARN: $claude_md に手元の変更がある。$claude_md.bak に残して置き換える" >&2
+        cp -p "$claude_md" "$claude_md.bak" || return 1
+    fi
+    mkdir -p "$(dirname "$claude_md")" &&
+        cp "$src" "$claude_md.tmp.$$" &&
+        chmod 444 "$claude_md.tmp.$$" &&
+        mv -f "$claude_md.tmp.$$" "$claude_md"
+}
 
 # 張り替えた後で origin/main を読み直し、進んでいたらやり直す。
 # 同時に動く別の実行が fetch して新しい版を公開した後に、古い版を掴んでいたこちらが current を張り替えると、
@@ -69,6 +93,7 @@ for _ in 1 2 3; do
             mv -fh "$link" "$live/current"
         fi
     fi
+    [ -z "$claude_md" ] || install_claude_md || echo "WARN: $claude_md を置けなかった。前の内容のまま" >&2
     cleanup
 
     [ "$(main_sha || true)" = "$sha" ] && break
