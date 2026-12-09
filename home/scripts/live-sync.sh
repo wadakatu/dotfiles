@@ -8,7 +8,9 @@
 # - symlink にしないのは、Cowork セッションが symlink と hard link の ~/.claude/CLAUDE.md を読み飛ばすため
 #   (https://code.claude.com/docs/en/memory.md)。
 # - 読み取り専用 (0444) で置く。直すのはリポジトリで、マージすれば次の実行で置き換わる。
-#   書き込める状態で中身が違えば、手でコピーしたか手元で直したものなので、<置き先>.bak に残してから置き換える。
+#   読み取り専用の実ファイルで中身も同じときだけ触らない。手でコピーした書き込み可能なものや symlink は置き換える。
+#   書き込める状態で中身が違えば、手でコピーしたか手元で直したものなので、<置き先>.bak.<時刻>.<PID> に残してから置き換える。
+#   退避先を実行ごとに分けるのは、同時に動いた別の実行が退避を上書きして手元の編集を失わないため。
 # - 置けなくても WARN だけにして成功で返す。呼び出し元は取り出したパスを使うため。
 #
 # LaunchAgent のスクリプト (home/run-from-main.nix) と、skill・rule・エージェント定義 (home/agent-skills.nix) は
@@ -46,18 +48,21 @@ cleanup() {
         rm -rf "$tmp"
     fi
     rm -f "$link"
-    [ -z "$claude_md" ] || rm -f "$claude_md.tmp.$$"
+    [ -z "$claude_md" ] || rm -f "$claude_md.tmp.$$" 2>/dev/null || true
 }
 trap cleanup EXIT
 
 install_claude_md() {
     local src="$live/$sha/agents/claude/CLAUDE.md"
     [ -f "$src" ] || return 0
-    cmp -s "$src" "$claude_md" && return 0
-    if [ -e "$claude_md" ] && [ -w "$claude_md" ]; then
-        # ponytail: 別の実行が置き換えた直後に重なると、新しい版を .bak に書く。手元の編集があった回だけの話
-        echo "WARN: $claude_md に手元の変更がある。$claude_md.bak に残して置き換える" >&2
-        cp -p "$claude_md" "$claude_md.bak" || return 1
+    if [ ! -L "$claude_md" ] && [ ! -w "$claude_md" ] && cmp -s "$src" "$claude_md"; then
+        return 0
+    fi
+    if [ -e "$claude_md" ] && [ -w "$claude_md" ] && ! cmp -s "$src" "$claude_md"; then
+        local bak
+        bak="$claude_md.bak.$(date +%Y%m%d%H%M%S).$$"
+        echo "WARN: $claude_md に手元の変更がある。$bak に残して置き換える" >&2
+        cp -p "$claude_md" "$bak" || return 1
     fi
     mkdir -p "$(dirname "$claude_md")" &&
         cp "$src" "$claude_md.tmp.$$" &&

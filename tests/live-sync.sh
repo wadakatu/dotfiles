@@ -176,6 +176,7 @@ cm="$base/claude-home/CLAUDE.md"
 sync3() { LIVE_SYNC_NO_FETCH=1 bash "$script" "$repo" "$live" "${1:-$cm}"; }
 inode() { ls -i "$1" | awk '{print $1}'; }
 no_cm_leftover() { [ -z "$(find "$base/claude-home" -name '*.tmp.*')" ]; }
+baks() { find "$base/claude-home" -name 'CLAUDE.md.bak.*' | wc -l | tr -d ' '; }
 
 CASE="CLAUDE.md の置き先を指定しない"
 check "ここまでの 2 引数の実行は置き先を作らない" [ ! -e "$base/claude-home" ]
@@ -195,13 +196,13 @@ CASE="CLAUDE.md が変わらない 2 回目"
 before=$(inode "$cm")
 sync3 >/dev/null
 check "置き換えない" [ "$(inode "$cm")" = "$before" ]
-check ".bak を作らない" [ ! -e "$cm.bak" ]
+check ".bak を作らない" [ "$(baks)" = 0 ]
 
 CASE="CLAUDE.md の origin/main が進む"
 commit c2
 sync3 >/dev/null
 check "新しい中身になる" [ "$(cat "$cm")" = "c2" ]
-check "自分が置いた版からの更新では .bak を作らない" [ ! -e "$cm.bak" ]
+check "自分が置いた版からの更新では .bak を作らない" [ "$(baks)" = 0 ]
 check "読み取り専用のまま" [ ! -w "$cm" ]
 
 CASE="CLAUDE.md が手元で編集されていた"
@@ -210,8 +211,25 @@ echo local >"$cm"
 sync3 >/dev/null 2>"$base/err"
 check "同期は成功する" [ $? -eq 0 ]
 check "origin/main の中身に戻る" [ "$(cat "$cm")" = "c2" ]
-check "編集した内容を .bak に残す" [ "$(cat "$cm.bak")" = "local" ]
+check "編集した内容を .bak に残す" [ "$(cat "$base"/claude-home/CLAUDE.md.bak.*)" = "local" ]
 check "WARN を出す" grep -q WARN "$base/err"
+
+CASE="手でコピーした同じ中身の書き込み可能なファイル"
+rm -f "$base"/claude-home/CLAUDE.md.bak.*
+chmod u+w "$cm"
+sync3 >/dev/null
+check "読み取り専用に置き換える" [ ! -w "$cm" ]
+check "中身は同じ" [ "$(cat "$cm")" = "c2" ]
+check "中身が同じなら .bak を作らない" [ "$(baks)" = 0 ]
+
+CASE="同じ中身への symlink"
+cp "$cm" "$base/elsewhere.md"
+rm -f "$cm"
+ln -s "$base/elsewhere.md" "$cm"
+sync3 >/dev/null
+check "実ファイルに置き換える" [ ! -L "$cm" ]
+check "中身は同じ" [ "$(cat "$cm")" = "c2" ]
+check "リンク先は変えない" [ "$(cat "$base/elsewhere.md")" = "c2" ]
 
 CASE="origin/main に CLAUDE.md が無い"
 git -C "$repo" rm -q agents/claude/CLAUDE.md
