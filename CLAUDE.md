@@ -1,35 +1,22 @@
 # CLAUDE.md
 
-> **Historical document:** 以下は2026年5月に完了したNix移行の設計記録。
-> 現在の構成・セットアップ手順は `README.md`、新Mac移行の判断状況は
-> `docs/migration-audit.md` を正とする。
-> 2026年7月の棚卸しでiTerm2は不要と判断し、プロファイルも削除した。
-
-このリポジトリで実施したNix移行の背景と判断記録。
+macOS の環境を **nix-darwin + home-manager + Nix flakes** で宣言的に管理するリポジトリ（Nix 移行は 2026 年 5 月に完了）。
+構成とセットアップ手順は `README.md`、新 Mac 移行の判断状況は `docs/migration-audit.md` が正。
 
 ## このプロジェクトの目的
 
-macOS 用 dotfiles を **nix-darwin + home-manager + Nix flakes** に段階的に移行する。
-新しい Mac で `nix run nix-darwin -- switch --flake .#<設定名>`（`flake.nix` の `darwinConfigurations`。今は `work` と `personal`）一発で同じ環境（CLI ツール、GUI アプリ、シェル設定、macOS システム設定）が再現される状態を目指す。
+新しい Mac で `nix run nix-darwin -- switch --flake .#<設定名>`（`flake.nix` の `darwinConfigurations`。今は `work` と `personal`）一発で同じ環境（CLI ツール、GUI アプリ、シェル設定、macOS システム設定）が再現される状態を保つ。
 
-**移行のモチベーション**
 - バージョンを `flake.lock` で完全固定し、3年後でも同じ環境を立ち上げられること
 - 環境構築を宣言的に記述し、ロールバック可能にすること
-- 並行して Nix / 関数型 DSL / flakes を学習すること（**学習が目的の一部**）
 
-## 学習優先のコラボレーションスタイル
+## 作業の決まり
 
-ユーザーは Nix 初学者であり、**手を動かして学ぶことが目的の一部**。Claude は以下を守ること：
-
-- **「動くコードを丸投げ」ではなく「なぜそう書くか」を簡潔に説明する**。新しい概念（flake、module、overlay、derivation、`mkIf` など）が初登場するときは1–3行の補足を入れる
-- **大きな変更を一気に投入しない**。小さく区切り、区切りごとに `darwin-rebuild switch` が通ることを確認してから次へ進む
-- **コマンドを実行する前にユーザーに見せる**。`darwin-rebuild switch` のような副作用のあるコマンドは、ユーザーが自分のターミナルで実行できるよう提示する（sudo が要るものは `! <command>` だとパスワードを読めず失敗する）
-- **ユーザーから質問されたら、答える前に該当する公式ドキュメント or ソースを最低1つ提示する**
-- **憶測で実装を進めない**。Nix の API、オプション名、モジュール構成、慣習などで少しでも不確かな点があれば、必ず以下のいずれかを参照してから手を動かす：
+- `darwin-rebuild switch` のような副作用のあるコマンドは、ユーザーが自分のターミナルで実行できるよう提示する（sudo が要るものは `! <command>` だとパスワードを読めず失敗する）
+- Nix の API、オプション名、モジュール構成、慣習で不確かな点は、次のいずれかで確かめてから書く。誤ったオプション名や型は静的にも実行時にも検出されにくく、後で原因の分からないエラーになるため：
   - 公式マニュアル（[nix-darwin](https://nix-darwin.github.io/nix-darwin/manual/) / [home-manager](https://nix-community.github.io/home-manager/) / [Nixpkgs](https://nixos.org/manual/nixpkgs/stable/) / [Nix](https://nix.dev/manual/nix/)）
   - `nix-darwin` / `home-manager` の options 検索（`darwin-rebuild manpage` や [search.nixos.org](https://search.nixos.org/)）
   - 直近のコミュニティのベストプラクティス（[nix.dev](https://nix.dev/) や Discourse の最近のスレッド）
-  - 「たぶんこうだろう」で flake.nix を書き始めない。誤ったオプション名や型は静的にも実行時にも detect されにくく、後の Phase で原因不明のエラーを引き起こすため
 
 ## 移行の経緯
 
@@ -65,4 +52,3 @@ macOS 用 dotfiles を **nix-darwin + home-manager + Nix flakes** に段階的�
 
 - [ ] flake.nix を編集したら `nix flake check` の実行をユーザーに提案
 - [ ] nix-darwin 設定を変えたら `darwin-rebuild build --flake .#<設定名>` で dry-run を先に提案
-- [ ] 一区切りついたら、そこで使った Nix 概念を一言で要約してから次へ
