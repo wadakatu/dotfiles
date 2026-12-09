@@ -203,7 +203,7 @@ Codex の設定は手動コピーしない（「Codex の設定」を参照）�
 
 `agents/claude/CLAUDE.md` は手動コピーしない。`home/scripts/live-sync.sh` が `origin/main` の写しから
 `~/.claude/CLAUDE.md` へ読み取り専用の実ファイルで置く（rebuild 時と、LaunchAgent が動くたび）。
-直すときはリポジトリで直してマージする。手元で書き換えていると、`~/.claude/CLAUDE.md.bak` に残してから置き換える。
+直すときはリポジトリで直してマージする。手元で書き換えていると、`~/.claude/CLAUDE.md.bak.<時刻>.<PID>` に残してから置き換える。
 rules のように symlink にしないのは、Cowork セッションが symlink の `~/.claude/CLAUDE.md` を読み飛ばすため
 （[Claude Code のドキュメント](https://code.claude.com/docs/en/memory.md)）。この仕組みは各 Mac で 1 回 rebuild すると効く。
 
