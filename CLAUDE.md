@@ -5,7 +5,7 @@ macOS の環境を **nix-darwin + home-manager + Nix flakes** で宣言的に管
 
 ## このプロジェクトの目的
 
-新しい Mac で `nix run nix-darwin -- switch --flake .#<設定名>`（`flake.nix` の `darwinConfigurations`。今は `work` と `personal`）一発で同じ環境（CLI ツール、GUI アプリ、シェル設定、macOS システム設定）が再現される状態を保つ。
+新しい Mac でも、`flake.nix` の `darwinConfigurations`（今は `work` と `personal`）を 1 回適用するだけで同じ環境（CLI ツール、GUI アプリ、シェル設定、macOS システム設定）が再現される状態を保つ。初回の適用手順は `README.md` の「新しい Mac の初回セットアップ」。
 
 - バージョンを `flake.lock` で完全固定し、3年後でも同じ環境を立ち上げられること
 - 環境構築を宣言的に記述し、ロールバック可能にすること
