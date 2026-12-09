@@ -41,7 +41,7 @@ in
       # (home/scripts/memory-maintenance.sh が PR にする)。rules を足しても rebuild は要らない。
       ".claude/rules".source =
         config.lib.file.mkOutOfStoreSymlink "${live}/current/agents/claude/rules";
-      # Codex のグローバル指示。これだけは作業ツリーを指す (~/.claude/CLAUDE.md が手動コピーなのと同じ扱い)。
+      # Codex のグローバル指示。これだけは作業ツリーを指す。
       # Codex が AGENTS.md を書くのは他エージェントからの取り込み
       # (external-agent-migration の import_agents_md) だけで、空でないファイルには書かない。
       ".codex/AGENTS.md".source =
@@ -51,10 +51,12 @@ in
   # rebuild の時点で写しを用意する。無いと、LaunchAgent の最初の実行までリンクが宙に浮く。
   # ここでは fetch しない (activation をネットワークで止めない)。手元の origin/main が古ければ、
   # LaunchAgent の次の実行で進む。
-  # activation の PATH は Home Manager が絞るので、スクリプトが使うコマンドを渡す。
+  # ~/.claude/CLAUDE.md もここで写しから置く。
+  # activation の PATH は Home Manager が絞るので、スクリプトが使うコマンドを渡す (cmp は diffutils)。
   home.activation.dotfilesLive = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-    run --quiet ${pkgs.coreutils}/bin/env PATH=${lib.makeBinPath [ pkgs.git pkgs.gnutar pkgs.coreutils pkgs.findutils ]} LIVE_SYNC_NO_FETCH=1 \
-      /bin/bash ${./scripts/live-sync.sh} ${lib.escapeShellArg dotfilesDir} ${lib.escapeShellArg live} ||
+    run --quiet ${pkgs.coreutils}/bin/env PATH=${lib.makeBinPath [ pkgs.git pkgs.gnutar pkgs.coreutils pkgs.findutils pkgs.diffutils ]} LIVE_SYNC_NO_FETCH=1 \
+      /bin/bash ${./scripts/live-sync.sh} ${lib.escapeShellArg dotfilesDir} ${lib.escapeShellArg live} \
+      ${lib.escapeShellArg "${config.home.homeDirectory}/.claude/CLAUDE.md"} ||
       echo "WARN: dotfiles の写しを作れなかった。skill と rule は LaunchAgent の次の実行まで読めない" >&2
   '';
 }

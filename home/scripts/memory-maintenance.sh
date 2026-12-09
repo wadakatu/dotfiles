@@ -27,7 +27,7 @@ export LC_ALL=en_US.UTF-8
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 PROJECTS_DIR="${PROJECTS_DIR:-$HOME/.claude/projects}"
 SHARED_DIR="${SHARED_DIR:-$HOME/.claude-shared-memory}"
-# dotfiles に昇格した内容が実際に読まれる場所 (~/.claude/CLAUDE.md は手動コピー、rules と skills は symlink)。
+# dotfiles に昇格した内容が実際に読まれる場所 (~/.claude/CLAUDE.md は live-sync.sh が置く実ファイル、rules と skills は symlink)。
 CLAUDE_HOME="${CLAUDE_HOME:-$HOME/.claude}"
 DOTFILES_DIR="${DOTFILES_DIR:-$HOME/www/personal/dotfiles}"
 STATE_DIR="${STATE_DIR:-$HOME/Library/Application Support/memory-maintenance}"

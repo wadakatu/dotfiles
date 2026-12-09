@@ -5,13 +5,14 @@
 # レビュー前のスクリプトが無人で動いてしまう。origin/main の写し (scripts/live-sync.sh が作る) を実行する。
 # スクリプトの変更はマージだけで次の実行から効く (pull も rebuild も要らない)。
 # 写しは skill・rule (agent-skills.nix) と共通で、置き場所はそちらと揃える。
+# ~/.claude/CLAUDE.md もここで写しから置く (マージから次の実行で効く)。
 { pkgs, dotfilesDir }:
 name:
 pkgs.writeShellScript "${name}-launcher" ''
   set -euo pipefail
   live="$HOME/.local/share/dotfiles-live"
   # 写しを作れなくても (origin/main が読めない、ディスクが一杯)、前に作った版があればそれで動かす。
-  dir=$(/bin/bash ${./scripts/live-sync.sh} ${pkgs.lib.escapeShellArg dotfilesDir} "$live") || dir="$live/current"
+  dir=$(/bin/bash ${./scripts/live-sync.sh} ${pkgs.lib.escapeShellArg dotfilesDir} "$live" "$HOME/.claude/CLAUDE.md") || dir="$live/current"
   # prompt や schema はスクリプトと同じディレクトリから読まれる。
   exec /bin/bash "$dir/home/scripts/${name}.sh" "$@"
 ''
