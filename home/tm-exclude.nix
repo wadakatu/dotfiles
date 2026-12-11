@@ -12,6 +12,10 @@
       StartInterval = 900;
       StandardOutPath = "${config.home.homeDirectory}/Library/Logs/tm-exclude.log";
       StandardErrorPath = "${config.home.homeDirectory}/Library/Logs/tm-exclude.log";
+
+      EnvironmentVariables = {
+        PATH = "/etc/profiles/per-user/${config.home.username}/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
+      };
     };
   };
 }

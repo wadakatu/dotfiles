@@ -28,6 +28,7 @@ _env="$(declare -p ROOTS 2>/dev/null || true)"
 [ -f "$CONFIG" ] && . "$CONFIG"
 eval "$_env"
 ROOTS="${ROOTS:-}"
+[ -n "$ROOTS" ] || echo "$(date '+%F %T') ROOTS is empty: worktrees are not searched (set it in $CONFIG)"
 
 H="$HOME"
 AS="$H/Library/Application Support"
@@ -47,6 +48,7 @@ fixed=(
     "$H/orca/workspaces" "$H/.herdr/worktrees"
     # 作り直せる開発キャッシュ
     "$H/.cache" "$H/.npm/_cacache" "$H/.bun/install/cache" "$H/go/pkg/mod"
+    "$H/.local/share/claude/versions"
     "$H/.local/share/mise/installs" "$H/.local/share/mise/downloads"
 )
 
@@ -64,9 +66,10 @@ candidates() { # 印の無い対象を NUL 区切りで出す
         # Claude Code の worktree 置き場 (<repo>/.claude/worktrees)
         find "$r" \( -name node_modules -o -name vendor -o -name .git \) -prune -o \
             -maxdepth 4 -type d -path '*/.claude/worktrees' ! -xattrname "$X" -print0
-        # 手で作った linked worktree (.git がファイル)。本体 checkout は .git がディレクトリなので残る
-        # ponytail: 直下 2 階層の submodule も .git がファイルなので外れる。困ったら git rev-parse --git-common-dir で見分ける
-        find "$r" -mindepth 1 -maxdepth 2 -type d ! -xattrname "$X" -exec test -f {}/.git \; -print0
+        # 手で作った linked worktree。.git がファイルで gitdir が <repo>/.git/worktrees/ を指すもの。
+        # 本体 checkout (.git がディレクトリ) と submodule (gitdir が .git/modules/ を指す) は残る
+        find "$r" \( -name node_modules -o -name vendor -o -name .git \) -prune -o \
+            -mindepth 1 -maxdepth 4 -type d ! -xattrname "$X" -exec grep -qs '^gitdir: .*/worktrees/' {}/.git \; -print0
     done
 }
 
