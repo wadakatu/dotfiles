@@ -14,6 +14,7 @@
     ./agent-gc.nix
     ./container-events.nix
     ./memory-maintenance.nix
+    ./tm-exclude.nix
     ./agent-skills.nix
   ];
 
