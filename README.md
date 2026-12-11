@@ -1,3 +1,4 @@
+| AI ツールのログ・キャッシュ・worktree と作り直せる開発キャッシュの Time Machine 除外（本体 checkout と設定・memory は残す） | Home Manager `launchd.agents`（ログイン時と 15 分ごと、`home/scripts/tm-exclude.sh`）。worktree を探す場所は `~/.config/tm-exclude.env` に `ROOTS="$HOME/www"` のように書く |
 # dotfiles
 
 macOS の開発環境を nix-darwin、Home Manager、Nix flakes で宣言管理する。
@@ -70,6 +71,7 @@ Nix由来のパッケージと設定は `flake.lock` で固定する。Homebrew 
 │   ├── agent-gc.nix
 │   ├── container-events.nix
 │   ├── memory-maintenance.nix
+│   ├── tm-exclude.nix  # AI ツールのログ・キャッシュ・worktree を Time Machine から外し続ける
 │   ├── run-from-main.nix  # LaunchAgent が origin/main のスクリプトを動かす起動スクリプト
 │   ├── zsh.nix
 │   ├── scripts/
