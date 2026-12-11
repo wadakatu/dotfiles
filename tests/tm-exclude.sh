@@ -16,6 +16,7 @@ mkdir -p "$base/bin" "$h/.config"
 cat >"$base/bin/tmutil" <<'EOF'
 #!/bin/bash
 [ "$1" = addexclusion ] || exit 2
+[ -n "${TM_FAIL:-}" ] && exit 1
 shift
 for p in "$@"; do
     echo "$p" >>"$TM_LOG"
@@ -27,33 +28,44 @@ export TM_LOG="$base/tm.log"
 
 u=0123abcd-0000-4000-8000-0123456789ab
 mkdir -p "$h/.claude/projects/p/memory" "$h/.claude/projects/p/$u" "$h/.claude/cache" "$h/.claude/rules" \
-    "$h/.codex/sessions" "$h/www/main/.git" "$h/www/wt" "$h/www/main/.claude/worktrees/x" \
-    "$h/www/main/node_modules/pkg/.claude/worktrees"
+    "$h/.codex/sessions" "$h/Library/Application Support/Claude/Code Cache" \
+    "$h/www/main/.git" "$h/www/wt" "$h/www/a/b/deep-wt" "$h/www/main/sub" \
+    "$h/www/main/.claude/worktrees/x" "$h/www/main/node_modules/.claude/worktrees" "$h/other/wt"
 touch "$h/.claude/projects/p/$u.jsonl" "$h/.claude/settings.json" \
-    "$h/.codex/thread_history_9.sqlite" "$h/.codex/thread_history_9.sqlite-wal" "$h/.codex/memories_1.sqlite" "$h/.codex/config.toml"
-echo "gitdir: elsewhere" >"$h/www/wt/.git"
+    "$h/.codex/thread_history_9.sqlite" "$h/.codex/thread_history_9.sqlite-wal" "$h/.codex/logs_3.sqlite" \
+    "$h/.codex/memories_1.sqlite" "$h/.codex/memories_1.sqlite-wal" "$h/.codex/state_5.sqlite" "$h/.codex/config.toml"
+for w in www/wt www/a/b/deep-wt other/wt; do echo "gitdir: /r/.git/worktrees/$(basename "$w")" >"$h/$w/.git"; done
+echo "gitdir: ../.git/modules/sub" >"$h/www/main/sub/.git"
 echo "ROOTS=\"$h/www\"" >"$h/.config/tm-exclude.env"
 
-run() { : >"$TM_LOG"; HOME="$h" PATH="$base/bin:$PATH" bash "$script" >/dev/null || { echo "FAIL: exit $?"; fail=1; }; }
+# 呼び出し元の ROOTS などを持ち込まない (持ち込むと実ディレクトリを走査して本物の xattr を付ける)
+run() { : >"$TM_LOG"; env -u ROOTS -u TM_EXCLUDE_CONFIG HOME="$h" PATH="$base/bin:$PATH" "$@" bash "$script" >/dev/null; }
 has() { grep -qxF "$h/$1" "$TM_LOG" || { echo "FAIL: not excluded: $1"; fail=1; }; }
 hasnt() { grep -qxF "$h/$1" "$TM_LOG" && { echo "FAIL: excluded: $1"; fail=1; }; }
 
-run
+run || { echo "FAIL: exit $?"; fail=1; }
 has .claude/cache
 has ".claude/projects/p/$u.jsonl"
 has ".claude/projects/p/$u"
+has "Library/Application Support/Claude/Code Cache"
 has .codex/sessions
 has .codex/thread_history_9.sqlite
 has .codex/thread_history_9.sqlite-wal
+has .codex/logs_3.sqlite
 has www/wt
+has www/a/b/deep-wt
 has www/main/.claude/worktrees
 hasnt .claude/projects/p/memory
 hasnt .claude/rules
 hasnt .claude/settings.json
 hasnt .codex/memories_1.sqlite
+hasnt .codex/memories_1.sqlite-wal
+hasnt .codex/state_5.sqlite
 hasnt .codex/config.toml
 hasnt www/main
-hasnt www/main/node_modules/pkg/.claude/worktrees
+hasnt www/main/sub
+hasnt www/main/node_modules/.claude/worktrees
+hasnt other/wt
 
 # 2 回目は印の付いたものを渡さない
 run
@@ -64,11 +76,19 @@ rm -rf "$h/.claude/cache" && mkdir "$h/.claude/cache"
 run
 has .claude/cache
 
+# 環境変数の ROOTS が設定ファイルに勝つ
+run ROOTS="$h/other"
+has other/wt
+
 # ROOTS が無ければ worktree は探さない
-rm -rf "$h/www/wt2" && mkdir "$h/www/wt2" && echo "gitdir: x" >"$h/www/wt2/.git"
+mkdir "$h/www/wt2" && echo "gitdir: /r/.git/worktrees/wt2" >"$h/www/wt2/.git"
 rm "$h/.config/tm-exclude.env"
 run
 hasnt www/wt2
+
+# tmutil が失敗したら exit 1
+rm -rf "$h/.claude/cache" && mkdir "$h/.claude/cache"
+run TM_FAIL=1 && { echo "FAIL: tmutil failure not reported"; fail=1; }
 
 [ "$fail" = 0 ] && echo "ok"
 exit "$fail"
