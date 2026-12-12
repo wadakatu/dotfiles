@@ -149,4 +149,27 @@ check "20 ディレクトリを作らない" "$([ ! -e "$tmp/away-run/../x" ] &&
 printf 'a\tA\n' | cli start >/dev/null
 out=$(hook Stop '' s2); check "21 別セッションの Stop は通す" "$([ -z "$out" ]; echo $?)"
 
+# 22 終わった実行は「実行中」を出さない
+reset
+printf 'a\tA\n' | cli start >/dev/null
+cli set a done x >/dev/null
+out=$(hook SessionStart); check "22 済みの実行の SessionStart は無出力" "$([ -z "$out" ]; echo $?)"
+out=$(hook UserPromptSubmit 'テストを直して'); check "22 済みの実行の UserPromptSubmit は無出力" "$([ -z "$out" ]; echo $?)"
+
+# 23 set - は改行の無い最終行も、不正な行の後ろも、メモが空の行も適用する
+reset
+printf 'a\tA\nb\tB\nc\tC\nd\tD\n' | cli start >/dev/null
+printf 'zzz\tdone\tx\na\tdone\t理由a\nb\ttodo\t\nc\tdone\t理由c' | cli set - >/dev/null 2>&1
+rc=$?
+check "23 不正な行があれば exit 1" "$([ $rc -eq 1 ]; echo $?)"
+check "23 不正な行の後ろも適用" "$(grep -q '^done	a	A	理由a$' "$q"; echo $?)"
+check "23 メモが空の行も適用" "$(grep -q '^todo	b	B' "$q"; echo $?)"
+check "23 改行の無い最終行も適用" "$(grep -q '^done	c	C	理由c$' "$q"; echo $?)"
+
+# 24 数字だけの id を数値として比べない
+reset
+printf '7\tA\n07\tB\n' | cli start >/dev/null
+cli set 7 done z >/dev/null
+check "24 7 だけが変わる" "$(grep -q '^done	7	' "$q" && grep -q '^new	07	' "$q"; echo $?)"
+
 exit $fail

@@ -28,6 +28,7 @@ dir="${STATE_ROOT:-$HOME/Library/Application Support}/away-run/$sid"
 q="$dir/queue.tsv"
 
 active() { [ -s "$q" ] && [ ! -e "$dir/stopped" ]; }
+running() { active && [ "$(remaining)" -gt 0 ] && before_deadline; }
 before_deadline() {
     d=$(cat "$dir/deadline" 2>/dev/null)
     case "$d" in '' | *[!0-9]*) return 1 ;; esac
@@ -66,7 +67,7 @@ set_one() { # <id> <状態> <メモ>
     esac
     note=$(printf '%s' "$3" | head -n 1 | tr '\t' ' ')
     ID="$1" ST="$2" NOTE="$note" awk -F'\t' -v OFS='\t' \
-        '$2==ENVIRON["ID"]{$1=ENVIRON["ST"]; if(ENVIRON["NOTE"]!="")$4=ENVIRON["NOTE"]; f=1} 1; END{exit !f}' \
+        '$2""==ENVIRON["ID"]""{$1=ENVIRON["ST"]; if(ENVIRON["NOTE"]!="")$4=ENVIRON["NOTE"]; f=1} 1; END{exit !f}' \
         "$q" >"$q.new" || { rm -f "$q.new"; die "キューに無い id: $1"; }
     mv "$q.new" "$q"
     [ "$2" != decision ] || printf '## %s\n\n%s\n\n' "$1" "$3" >>"$dir/questions.md"
@@ -76,7 +77,7 @@ if [ $# -eq 0 ]; then
     case "$event" in
     Stop)
         active || exit 0
-        if [ "$(remaining)" -gt 0 ] && before_deadline; then
+        if running; then
             block "まだ止まらない。$(brief)"
         fi
         c=$(counts)
@@ -89,16 +90,16 @@ if [ $# -eq 0 ]; then
 判断待ちが 1 件でもあれば、CLAUDE.md の止まり方に従う (Orca ではカードを needs-decision に移す)。"
         ;;
     SessionStart)
-        if active; then brief; fi
+        if running; then brief; fi
         ;;
     PreToolUse) # matcher: AskUserQuestion。留守中に出すと、答えが来るまで全部止まる。
-        if active && [ "$(remaining)" -gt 0 ] && before_deadline; then
+        if running; then
             echo "留守番の実行中なので AskUserQuestion は出さない。質問は $me ask <id> で questions.md にまとめ、次の項目へ進む。ユーザーがこの会話に戻って発言した後なら、$me stop \"<発言>\" で実行を終えてから聞く。" >&2
             exit 2
         fi
         ;;
     UserPromptSubmit)
-        if active; then
+        if running; then
             echo "留守番の実行がまだ有効 ($(counts))。ユーザーが止めるよう言ったら $me stop \"<発言>\"。言っていなければ、答えた後もキューを続ける。"
         # ponytail: 語の一覧で当てる素朴な判定。外したら /away と打てば始まる。誤って当たっても 1 行の助言だけ。
         elif jq -r '.prompt // ""' <<<"$input" | grep -Eq "止まらず|出かけ|外出|離席|留守|席を外|寝ます|寝る間|while I('| a)m (away|out|asleep)"; then
@@ -125,7 +126,15 @@ start) # stdin: id<TAB>題名。既にある id は足さない (状態を保つ
 set) # set <id> <状態> [メモ] / set - (stdin: id<TAB>状態<TAB>メモ)
     active || die "実行中の留守番は無い"
     if [ "${2:-}" = - ]; then
-        while IFS=$'\t' read -r id st note; do [ -z "$id" ] || set_one "$id" "$st" "${note:-}"; done
+        bad=0
+        while IFS= read -r line || [ -n "$line" ]; do
+            [ -n "$line" ] || continue
+            id=${line%%$'\t'*}; rest=${line#*$'\t'}
+            st=${rest%%$'\t'*}; note=""
+            [ "$rest" = "$st" ] || note=${rest#*$'\t'}
+            (set_one "$id" "$st" "$note") || bad=1
+        done
+        [ $bad -eq 0 ] || { counts; echo; die "適用できなかった行がある (上のエラー)。それ以外は適用した"; }
     else
         set_one "${2:?id}" "${3:?状態}" "${4:-}"
     fi
