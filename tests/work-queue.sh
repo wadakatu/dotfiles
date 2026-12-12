@@ -76,6 +76,7 @@ is_block "$(stop "$S" '{stop_hook_active: true}')" || ng "stop_hook_active lets 
 # 7. BRAKE があれば差し戻さない。
 touch "$dir/BRAKE"
 [ -z "$(stop "$S")" ] || ng "blocks with BRAKE"
+[ -z "$(hook hook-context "$S")" ] || ng "hook-context prints with BRAKE"
 [ -z "$(hook hook-ask "$S")" ] || ng "hook-ask denies with BRAKE"
 rm -f "$dir/BRAKE"
 
@@ -108,14 +109,14 @@ is_block "$out" || ng "ready left but not blocked"
 
 # 4. 残りが 0 なら 1 回だけ差し戻し (decision があればカードを Needs decision へ)、2 回目は止まれる。
 rm -f "$tmp/orca.log"
-bash "$wq" set "$S" 1 decision 'which API?'
+bash "$wq" set "$S" 1 decision 'which API? use \n or \t'
 out=$(stop "$S")
 is_block "$out" || ng "final not blocked once"
 case $(reason "$out") in *"$wq status $S"*AskUserQuestion*) ;; *) ng "final reason: $(reason "$out")" ;; esac
 grep -q 'needs-decision --unread --comment キュー完了: 判断待ち 1 件' "$tmp/orca.log" 2>/dev/null || ng "no needs-decision on final"
 [ -z "$(stop "$S")" ] || ng "final blocks twice"
 [ -z "$(hook hook-ask "$S")" ] || ng "hook-ask denies with nothing left"
-case $(bash "$wq" status "$S") in *"全 4 件: todo 0 / ready 0 / done 1 / decision 1 / external 0 / skip 2"*"1: which API?"*) ;;
+case $(bash "$wq" status "$S") in *"全 4 件: todo 0 / ready 0 / done 1 / decision 1 / external 0 / skip 2"*"1: which API? use \n or \t"*) ;;
     *) ng "status: $(bash "$wq" status "$S")" ;; esac
 
 # hook-context は compact / resume の後に状態と注意を出す。
@@ -128,14 +129,14 @@ bash "$wq" off "$S"
 
 # 13. 留守番の依頼に見える語で armed。キューが無ければ 1 回だけ差し戻し、2 回目は止まれる。
 T=sess-2
-hook hook-prompt "$T" '{prompt: "出かけるので open issue を止まらずに進めて"}'
+case $(hook hook-prompt "$T" '{prompt: "出かけるので open issue を止まらずに進めて"}') in *"$wq drain $T"*) ;; *) ng "hook-prompt does not show the command" ;; esac
 [ -e "$dir/$T.armed" ] || ng "away prompt not armed"
 out=$(stop "$T")
 is_block "$out" || ng "armed but not blocked"
 case $(reason "$out") in *"$wq drain $T"*) ;; *) ng "armed reason: $(reason "$out")" ;; esac
 [ -z "$(stop "$T")" ] || ng "armed blocks twice"
 [ ! -e "$dir/$T.armed" ] || ng "armed not cleared"
-hook hook-prompt "$T" '{prompt: "Please keep going while I am away"}'
+hook hook-prompt "$T" '{prompt: "Please keep going while I am away"}' >/dev/null
 [ -e "$dir/$T.armed" ] || ng "English away prompt not armed"
 
 [ "$fail" = 0 ] && echo ok

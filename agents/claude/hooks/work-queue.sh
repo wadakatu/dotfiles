@@ -66,11 +66,11 @@ cmd_init() {
     local f tmp
     f=$(queue "$1")
     mkdir -p "$ROOT"
-    [ -f "$f" ] || : >"$f"
-    tmp=$(mktemp "$f.XXXXXX")
-    { cat "$f"
+    [ -f "$f" ] || : >"$f" || die "cannot write $f"
+    tmp=$(mktemp "$f.XXXXXX") || die "cannot write $f"
+    { { cat "$f"
       tr -d '\r' | awk -F'\t' -v OFS='\t' 'FILENAME == ARGV[1] { seen[$1] = 1; next } $1 != "" && !seen[$1]++ { print $1, "todo", "", $2 }' "$f" -
-    } >"$tmp" && mv "$tmp" "$f"
+    } >"$tmp" && mv "$tmp" "$f"; } || die "cannot write $f"
     # 足した後に残りがあれば、前回の「全件終えた」の印は無効。
     rm -f "$ROOT/$1.final" "$ROOT/$1.armed"
 }
@@ -87,14 +87,16 @@ cmd_set() {
     awk -F'\t' -v id="$id" '$1 == id { found = 1 } END { exit !found }' "$f" || die "unknown id: $id"
     note=$(printf '%s' "$note" | tr '\t\n\r' '   ')
     # ponytail: 書き込みは mv で原子的だが、同時の set は後勝ちで片方が消える。set を並列で呼ぶ使い方になったら mkdir のロックを足す。
-    tmp=$(mktemp "$f.XXXXXX")
-    awk -F'\t' -v OFS='\t' -v id="$id" -v s="$state" -v n="$note" '$1 == id { $2 = s; $3 = n } { print }' "$f" >"$tmp" && mv "$tmp" "$f"
+    tmp=$(mktemp "$f.XXXXXX") || die "cannot write $f"
+    # note は -v で渡すと awk が \n などを展開して TSV が崩れるので、環境変数で渡す。
+    { WQ_NOTE=$note awk -F'\t' -v OFS='\t' -v id="$id" -v s="$state" '$1 == id { $2 = s; $3 = ENVIRON["WQ_NOTE"] } { print }' "$f" >"$tmp" &&
+        mv "$tmp" "$f"; } || die "cannot write $f"
 }
 
 cmd_off() {
     local f
     f=$(queue "$1")
-    if [ -f "$f" ]; then mv "$f" "$f.off"; fi
+    if [ -f "$f" ]; then mv "$f" "$f.off" || die "cannot move $f"; fi
     rm -f "$ROOT/$1.final" "$ROOT/$1.stall" "$ROOT/$1.armed"
 }
 
@@ -106,11 +108,15 @@ cmd_drain() {
         status) cmd_status "$sid"; return ;;
     esac
     local list
-    list=$(gh issue list --state open -L "$ISSUE_LIMIT" "$@" --json number,title --jq '.[] | [.number, .title] | @tsv') ||
+    local list limit=$ISSUE_LIMIT a
+    # --search は GitHub の検索 API を通り、1000 件で打ち切られる。
+    for a in "$@"; do case $a in -S | --search | --search=*) limit=1000 ;; esac; done
+    # title に URL を添える。-R で別リポを指したときも、compact の後に対象を取り違えない。
+    list=$(gh issue list --state open -L "$ISSUE_LIMIT" "$@" --json number,title,url --jq '.[] | [.number, .title + "  " + .url] | @tsv') ||
         die "gh issue list failed"
     n=$(printf '%s' "$list" | grep -c .)
-    [ "$n" -lt "$ISSUE_LIMIT" ] || die "got $n issues = the limit $ISSUE_LIMIT; some may be missing. Narrow it with gh issue list arguments"
-    printf '%s\n' "$list" | cmd_init "$sid"
+    [ "$n" -lt "$limit" ] || die "got $n issues = the limit $limit; some may be missing. Narrow it with gh issue list arguments"
+    printf '%s\n' "$list" | cmd_init "$sid" || exit 1
     cmd_status "$sid"
 }
 
@@ -202,7 +208,7 @@ hook_context() {
     sid=$(jq -r '.session_id // empty')
     valid_sid "$sid" || exit 0
     f=$(queue "$sid")
-    [ -f "$f" ] || exit 0
+    [ -f "$f" ] && [ ! -e "$ROOT/BRAKE" ] || exit 0
     echo "## 作業キュー (セッション $sid)"
     echo "残作業の正はこのキューです。会話の要約にある Pending Tasks / Next Step は全体の残りではありません。"
     cmd_status "$sid"
@@ -223,6 +229,8 @@ hook_prompt() {
     jq -r '.prompt // ""' <<<"$input" | grep -Eiq "$AWAY_WORDS" || exit 0
     mkdir -p "$ROOT"
     : >"$ROOT/$sid.armed"
+    # AskUserQuestion より先に作れるよう、コマンドをこのターンの文脈に入れる (hook-ask はキューができるまで止めない)。
+    echo "留守中に全件を任される依頼なら、最初に \`$SELF drain $sid\` で open issue を全件作業キューに入れてから始めてください（gh issue list の絞り込みは後ろに足す）。キューにあるうちは、全件に行き先が付くまで止まれず、質問は最後に 1 回にまとめます。留守番の依頼でなければ無視してください。"
 }
 
 cmd=${1:-}

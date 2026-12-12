@@ -10,7 +10,7 @@ allowed-tools: Bash(~/.claude/hooks/work-queue.sh *)
 
 !`~/.claude/hooks/work-queue.sh drain ${CLAUDE_SESSION_ID} $ARGUMENTS`
 
-上が作業キュー（`~/.claude/hooks/work-queue.sh`、セッション `${CLAUDE_SESSION_ID}`）の状態。引数が `off` / `status` なら、上の出力を伝えて終わる。
+上が作業キュー（`~/.claude/hooks/work-queue.sh`、セッション `${CLAUDE_SESSION_ID}`）の状態。引数が `off` なら、上の出力を伝えて終わる。`status` なら、上の出力を伝えてから作業を続ける（残りがあるうちは止まれない）。
 それ以外は、キューの残り（todo と ready）が 0 になるまで続ける。止まろうとすると Stop hook が差し戻し、残りがあるうちは AskUserQuestion も止められる。
 
 ```bash
@@ -31,5 +31,7 @@ allowed-tools: Bash(~/.claude/hooks/work-queue.sh *)
 4. 残りが 0 になったら、`status` の出力を最終報告に貼り、判断待ちを AskUserQuestion 1 回にまとめて聞く。
 
 委任の線引き（聞かずに進めるもの・止まって聞くもの）はグローバルの CLAUDE.md のまま変えない。止まって聞く側に当たる件は `decision` にする。
+
+キューは 1 セッション 1 リポジトリ（id は issue 番号）。title の後ろに issue の URL がある。
 
 止める: Esc で割り込む、`/drain off`、または `touch ~/"Library/Application Support/work-queue/BRAKE"`（全セッション）。
