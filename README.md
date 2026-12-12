@@ -21,6 +21,7 @@ Nix由来のパッケージと設定は `flake.lock` で固定する。Homebrew 
 | worktree / コンテナ掃除 | Home Manager `launchd.agents`（1 時間ごと、`home/scripts/worktree-gc.sh`） |
 | PR の自動対応（conflict / CI 失敗 / 未対応のレビューにエージェントを起動）と、人の判断待ちのボード表示（質問は Needs decision、マージできる PR は In review に未読と「マージ可」） | Home Manager `launchd.agents`（ログイン時と 3 分ごと、`home/scripts/pr-dispatch.sh`）。止めるときは `~/Library/Application Support/pr-dispatch/BRAKE` を置く（再開と起動が止まり、ボードの更新は続く）。同じ場所の `config` に `adopt_prs=true` と `max_worktrees=<数>` を書くと、Orca に登録したリポの worktree の無い PR にも、対応が要るときに worktree を作る（1 回に 1 つ。無ければ作らない）。同じループが、自分がラベルを付けた自分の issue（キュー）に worktree を作って worker を起動する（下の「PR の自動対応と issue のキュー」） |
 | 再起動で止まった Claude の再開、Needs decision で会話が開いていないカードの開き直し（同じセッションには 1 回だけ。人が閉じたタブは開き直さない） | Home Manager `launchd.agents` の pr-dispatch が毎回の最初に呼ぶ（ログイン時と 3 分ごと、`home/scripts/agent-resume.sh`）＋ SessionStart hook `agents/claude/hooks/session-marker.sh`。再開したセッションに指示が入るまで、その worktree への PR の自動対応は待つ |
+| 留守中の作業を止めない（キューに残りがある間はターンを終えさせず、質問は 1 ファイルに集める） | skill `agents/claude/skills/away` ＋ Stop / SessionStart（compact・resume）/ PreToolUse（AskUserQuestion）/ UserPromptSubmit hook `agents/claude/hooks/away.sh`。状態は `~/Library/Application Support/away-run/<session_id>/` |
 | 放置された Claude / Codex のセッションの通知と、確かめたもの・規則で有効にした巡回の停止（Orca の端末に /exit） | Home Manager `launchd.agents`（10 分ごと、`home/scripts/agent-gc.sh`）＋ CLI `~/.local/bin/agent-gc`。設計は `docs/agent-gc-design.md` |
 | 指定したコンテナの異常終了（die / oom）と、137 で落ちたときの VM のカーネルログの記録 | Home Manager `launchd.agents`（常駐、`home/scripts/container-events.sh`） |
 | Claude Code の auto memory の整理（重複・陳腐化・共有への移動、昇格は 1 件ずつ PR） | Home Manager `launchd.agents`（毎日 04:30、`home/scripts/memory-maintenance.sh`）。設計は `docs/memory-maintenance-design.md` |
@@ -51,8 +52,8 @@ Nix由来のパッケージと設定は `flake.lock` で固定する。Homebrew 
 │   │   ├── friction-report.py # N 日間の空振り・摩擦 (拒否、日本語を含まない応答、Bash の失敗、compaction など) を数える
 │   │   │                   # 設定を変える前後の比較用。--until で期間を固定、--self-check で判定の自己チェック
 │   │   ├── agents/       # エージェント定義: orchestrator Explore
-│   │   ├── skills/       # Claude Code だけ: catch-up issue-queue issue-worker review-pr-comments
-│   │   └── hooks/        # branch-guard.sh question-guard.sh session-marker.sh herdr-agent-state.sh mise-shims-first.sh
+│   │   ├── skills/       # Claude Code だけ: away catch-up issue-queue issue-worker review-pr-comments
+│   │   └── hooks/        # branch-guard.sh question-guard.sh session-marker.sh herdr-agent-state.sh mise-shims-first.sh away.sh
 │   └── codex/
 │       ├── AGENTS.md     # Codex のグローバル指示
 │       ├── config.toml   # Codex の system 層 (/etc/codex/config.toml)
