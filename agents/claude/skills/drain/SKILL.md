@@ -14,14 +14,13 @@ allowed-tools: Bash(~/.claude/hooks/work-queue.sh *)
 それ以外は、キューの残り（todo と ready）が 0 になるまで続ける。止まろうとすると Stop hook が差し戻し、残りがあるうちは AskUserQuestion も止められる。
 
 ```bash
-Q=~/.claude/hooks/work-queue.sh; S=${CLAUDE_SESSION_ID}
-$Q next $S 5                               # 次の候補
-$Q set $S <id> ready                       # 振り分け: 今できる
-$Q set $S <id> done "<PR の URL>"          # 終わったら 1 件ごとに
-$Q set $S <id> decision "<聞きたいこと>"   # 人の判断が要る。聞かずに次へ
-$Q set $S <id> external "<何を待つか>"     # 外部待ち
-$Q set $S <id> skip "<理由>"               # 見送り（重複・対応済み・範囲外）
-$Q status $S
+~/.claude/hooks/work-queue.sh next ${CLAUDE_SESSION_ID} 5                              # 次の候補
+~/.claude/hooks/work-queue.sh set ${CLAUDE_SESSION_ID} <id> ready                      # 振り分け: 今できる
+~/.claude/hooks/work-queue.sh set ${CLAUDE_SESSION_ID} <id> done "<PR の URL>"         # 終わったら 1 件ごとに
+~/.claude/hooks/work-queue.sh set ${CLAUDE_SESSION_ID} <id> decision "<聞きたいこと>"  # 人の判断が要る。聞かずに次へ
+~/.claude/hooks/work-queue.sh set ${CLAUDE_SESSION_ID} <id> external "<何を待つか>"    # 外部待ち
+~/.claude/hooks/work-queue.sh set ${CLAUDE_SESSION_ID} <id> skip "<理由>"              # 見送り（重複・対応済み・範囲外）
+~/.claude/hooks/work-queue.sh status ${CLAUDE_SESSION_ID}
 ```
 
 ## 進め方
