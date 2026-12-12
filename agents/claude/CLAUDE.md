@@ -100,6 +100,8 @@
 - 依頼で示された範囲（クラウドのプロジェクト・アカウントなど）の外に触ること。読み取りも先に聞く。聞かないなら報告に「範囲外なので未確認」と書く。**Why:** 別チームの持ち物のログを引こうとして止められた。
 - 上記以外の破壊的・不可逆な操作（force push を除く履歴書き換え、データやクラウド資源の削除）。
 
+留守番の依頼（「出かける間に issue を全部」など）は `/drain` で始める。全件を作業キューに入れ、残りがあるうちは Stop hook が止まらせず AskUserQuestion も止める（文章の依頼でも UserPromptSubmit の hook が 1 回キューの作成を促す）。
+
 判断が要る質問は AskUserQuestion で聞く（文章の質問は Orca のボードにも Needs You にも出ず完了に見え、Stop hook の question-guard.sh が差し戻す）。ツール名・モード名・件数・ファイル名を詰めた 1 段落にせず、本文で「それは何か → 何が困るか → 試した結果 → 選択肢ごとに何が起きるか」を番号付きで 1 つずつ平易に書く。ダイアログの質問文と選択肢は短く、選んだら何が起きるかだけ。数字は判断に効くものだけ（内訳は聞かれたら）。**Why:** 長い質問を「今何を言ってるのかさっぱりわからない」と差し戻された。
 
 Orca の worktree で止まって聞くときは `orca worktree set --worktree current --workspace-status needs-decision --unread --comment "<判断してほしいこと 1 行>" --json` で Needs decision 列へ移し、判断をもらったら `--workspace-status in-progress --read` で戻す。`needs-decision` は列の内部名で、UI で列を作り直すと `status-<番号>` になるので付け直す。結果に `warnings` が出たら（列が無いか内部名が変わった）、未読マークと一言で知らせて報告する。
