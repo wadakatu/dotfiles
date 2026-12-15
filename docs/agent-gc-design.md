@@ -317,7 +317,7 @@ ps・lsof・orca からの収集は macOS 専用で、形式も非公式なの�
 | ファイル | 変更 |
 |---|---|
 | `home/scripts/agent-gc.sh` | 新規。scan / list / stop / judge / prompt-empty |
-| `home/agent-gc.nix` | 新規。`launchd.agents.agent-gc` と `home.file.".local/bin/agent-gc"` |
+| `home/launch-agents.nix` | `launchd.agents.agent-gc` と `home.file.".local/bin/agent-gc"` |
 | `home/default.nix` | imports に足す |
 | `tests/agent-gc.sh` | 新規 |
 | `.github/workflows/nix.yml` | check ジョブに足す |

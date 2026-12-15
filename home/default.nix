@@ -1,4 +1,4 @@
-{ lib, username, homeDirectory, ... }: {
+{ lib, ... }: {
   # imports: 機能ごとに分割した子モジュールを取り込む。
   # 子モジュールの option は Home Manager によって merge される。
   imports = [
@@ -9,22 +9,9 @@
     ./ghostty.nix
     ./herdr.nix
     ./packages.nix
-    ./worktree-gc.nix
-    ./pr-dispatch.nix
-    ./agent-gc.nix
-    ./container-events.nix
-    ./memory-maintenance.nix
-    ./tm-exclude.nix
+    ./launch-agents.nix
     ./agent-skills.nix
   ];
-
-  # ユーザー識別は flake.nix の1か所を正とする。
-  home.username = username;
-  home.homeDirectory = homeDirectory;
-
-  # このリポジトリのクローン先 dotfilesDir は、マシンごとに違うため flake.nix の
-  # mkDarwin が extraSpecialArgs で渡す。mkOutOfStoreSymlink や launchd が
-  # /nix/store を経由せずチェックアウトを直接指すのに使う。
 
   # home.stateVersion: home-manager のデフォルト値の互換ベースライン。
   # 一度決めたら基本的には上げない (確認: home-manager release notes)。

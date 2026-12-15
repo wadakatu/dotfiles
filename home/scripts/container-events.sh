@@ -4,7 +4,7 @@
 # Docker はコンテナを起動し直すたびに State.ExitCode と State.OOMKilled を戻すので、restart policy で戻ったものは
 # 後から docker inspect しても落ちた理由が残らない。VM のカーネルログもメモリ不足 1 回分で埋まり、次の回で上書きされる。
 # docker events は過去の時間帯を引き直しても返らなかったので、常時流しておく。
-# launchd が常駐させる (KeepAlive)。定義は home/container-events.nix。
+# launchd が常駐させる (KeepAlive)。定義は home/launch-agents.nix。
 #
 # 記録は events.tsv にタブ区切りで 1 行 1 件: 時刻 (UTC, ISO 8601)、コンテナ名、イベント、終了コード、補足。
 # イベントは die・oom のほか、kernel (die 137 のときに取ったカーネルログの行)、stream-start・stream-end

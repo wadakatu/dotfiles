@@ -12,7 +12,7 @@
 #   PR がマージ・クローズされた worktree → Done (worktree-gc が消すまでの置き場所)
 # 設定で queue_repos と queue_label を書くと、そのリポで自分がラベルを付けた自分の issue (キュー) に、
 # worktree を作って /issue-worker を起動する (下の「キュー」の節)。
-# launchd からログイン時と数分ごとに実行される。定義は home/pr-dispatch.nix。
+# launchd からログイン時と数分ごとに実行される。定義は home/launch-agents.nix。
 #
 # 1 回の流れ: ロック → 再開 (agent-resume.sh) → 観測 (Orca と GitHub) → 再開待ちの解除 → PR 対応の起動 → キュー → ボード。
 # 再開を先に、同じロックの中で動かすのは、再開するセッションと PR 対応のエージェントを同じ worktree に並べないため。
