@@ -49,6 +49,9 @@ jobs:
       # Claude の Bash ツールの PATH を書き換える hook なので、開発シェルの bin を上書きしないことを CI で見張る。
       - name: mise-shims-first hook
         run: bash tests/mise-shims-first.sh
+      # 留守中にセッションを止めない hook なので、止めるべきときに通す・通すべきときに止めるを CI で見張る。
+      - name: away hook
+        run: bash tests/away.sh
       # 2 つのスクリプトが同じ worktree にエージェントを同時に起動しないことと、残ったロックで止まり続けないことを CI で見張る。
       - name: dispatch-lock
         run: bash tests/dispatch-lock.sh
