@@ -42,7 +42,19 @@ case "$1 $2" in
     "status --json") [ -e "$FAKE/orca-down" ] && exit 1; echo '{"result":{"runtime":{"reachable":true}}}' ;;
     "worktree list") reply list.json ;;
     "worktree ps") reply ps.json ;;
-    "worktree set") reply set.json ;;
+    "worktree show")
+        [ -e "$FAKE/show.json" ] && reply show.json
+        # この回に作った worktree は一覧にまだ無く、メモも空。
+        jq -cs --arg p "${4#path:}" '{ok: true, result: {worktree: {
+            path: $p, comment: (map(select(.path == $p))[0].comment // "")
+        }}}' "$FAKE/wts" ;;
+    "worktree set")
+        # calls の行検索では、複数行のメモが同じ引数かを確かめられない。
+        while [ "$#" -ge 2 ]; do
+            if [ "$1" = --comment ]; then printf '%s' "$2" >"$FAKE/last-comment"; break; fi
+            shift
+        done
+        reply set.json ;;
     "terminal list") reply terms.json ;;
     "terminal read") cat "$FAKE/read.json" 2>/dev/null || echo '{"result":{"terminal":{"tail":[]}}}' ;;
     "repo show") cat "$FAKE/repo.json" 2>/dev/null || echo '{"result":{"repo":{"hookSettings":{"scripts":{"setup":""}}}}}' ;;
@@ -318,7 +330,7 @@ echo wip >"$(p a)/new-file"
 run
 check "変更のある worktree には起動しない" not_launched a
 check "変更の無い worktree には起動する" launched b
-check "カードで知らせる (列は動かさない)" called "worktree set --worktree path:$(p a) --comment 未コミットの変更があるので、自動の /sync-pr を見送り: #1 --json --unread"
+check "カードで知らせる (列は動かさない)" called "worktree set --worktree path:$(p a) --comment 【通知】未コミットの変更があるので、自動の /sync-pr を見送り: #1 --json --unread"
 run
 check "同じ状態で知らせ直さない" [ "$(count '未コミットの変更')" = 1 ]
 rm "$(p a)/new-file"
@@ -332,7 +344,7 @@ pr 1 feat-a CONFLICTING SUCCESS DIRTY
 printf 'o/r#1\tsync-pr\tsha-x\no/r#1\tsync-pr\tsha-y\no/r#1\tsync-pr\tsha1\n' >"$S/dispatched.tsv"
 run
 check "起動しない" no_launch
-check "人に上げる" called "--comment 自動の /sync-pr を 3 回起動しても直らない: #1 --json --unread --workspace-status needs-decision"
+check "人に上げる" called "--comment 【通知】自動の /sync-pr を 3 回起動しても直らない: #1 --json --unread --workspace-status needs-decision"
 
 setup "2 回目までは、起動済みの状態を黙って飛ばす"
 wt a feat-a in-progress
@@ -350,6 +362,50 @@ run
 check "起動する" launched a
 
 # ---- ボード ----
+setup "自動起動とその後の通知で、直前に書かれた再開メモを残す"
+wt a feat-a in-progress "[]" "一覧にあった古いメモ"
+pr 1 feat-a CONFLICTING SUCCESS DIRTY
+memo=$'テスト通過。次は画面で確認\n再開: 「戻る」と $PATH の表示も見る'
+jq -cn --arg p "$(p a)" --arg c "$memo" '{ok:true,result:{worktree:{path:$p,comment:$c}}}' >"$FAKE/show.json"
+run
+check "sync-pr を起動する" launched a
+check "起動通知の下に最新のメモをそのまま残す" [ "$(cat "$FAKE/last-comment")" = "【通知】auto: sync-pr (#1)"$'\n'"$memo" ]
+jq -cn --arg p "$(p a)" --rawfile c "$FAKE/last-comment" '{ok:true,result:{worktree:{path:$p,comment:$c}}}' >"$FAKE/show.json"
+: >"$FAKE/nodes"
+pr 1 feat-a MERGEABLE SUCCESS CLEAN
+run
+check "前の通知だけを差し替える" [ "$(cat "$FAKE/last-comment")" = "【通知】マージ可: #1"$'\n'"$memo" ]
+check "未読とレビュー列は従来通り" called "--json --unread --workspace-status in-review"
+check "個人のメモがログにない" lacks "$base/out" "画面で確認"
+
+setup "以前の自動起動の通知は再開メモにしない"
+wt a feat-a in-progress "[]" "auto: sync-pr (#1)"
+pr 1 feat-a MERGEABLE SUCCESS CLEAN
+run
+check "通知だけを置く" [ "$(cat "$FAKE/last-comment")" = "【通知】マージ可: #1" ]
+
+setup "通知に人が書き足した内容はメモとして扱う"
+wt a feat-a in-progress "[]" "マージ可: #1。反映後に子の確認を再開"
+pr 1 feat-a MERGEABLE FAILURE BLOCKED
+run
+check "追記を失わない" [ "$(cat "$FAKE/last-comment")" = "【通知】auto: fix-ci (#1)"$'\n'"マージ可: #1。反映後に子の確認を再開" ]
+
+setup "カードを読み取れないときも列と未読を更新する"
+wt a feat-a in-progress "[]" "消してはいけないメモ"
+pr 1 feat-a MERGEABLE SUCCESS CLEAN
+echo '{"ok":false}' >"$FAKE/show.json"
+run
+check "メモには触れない" not_called "--comment"
+check "列と未読は更新する" called "worktree set --worktree path:$(p a) --json --unread --workspace-status in-review"
+
+setup "別のカードの返事ではメモを上書きしない"
+wt a feat-a in-progress
+pr 1 feat-a CONFLICTING SUCCESS DIRTY
+echo '{"ok":true,"result":{"worktree":{"path":"/other","comment":""}}}' >"$FAKE/show.json"
+run
+check "起動はする" launched a
+check "通知だけの書き込みは見送る" not_called "worktree set"
+
 setup "ボードが warnings を返す (列の内部名が変わった)"
 wt a feat-a in-progress
 pr 1 feat-a MERGEABLE SUCCESS CLEAN
@@ -373,7 +429,7 @@ pr 2 feat-b MERGEABLE SUCCESS CLEAN
 pr 3 feat-c MERGEABLE SUCCESS BLOCKED
 run
 run
-check "未読と「マージ可」を付けて In review に (1 回だけ)" [ "$(count "worktree set --worktree path:$(p a) --comment マージ可: #1 --json --unread --workspace-status in-review")" = 1 ]
+check "未読と「マージ可」を付けて In review に (1 回だけ)" [ "$(count "worktree set --worktree path:$(p a) --comment 【通知】マージ可: #1 --json --unread --workspace-status in-review")" = 1 ]
 check "別の理由で Needs decision にあるカードは動かさない" not_called "path:$(p b) "
 check "マージできない PR には付けない" not_called "マージ可: #3"
 check "Needs decision には置かない" not_called "needs-decision"
@@ -766,7 +822,7 @@ check "PR の head を base にして作る" called "worktree create --repo path
 check "PR の branch に切り替わっている" [ "$(git -C "$ORCA_ROOT/r/pr-1" branch --show-current)" = feat-x ]
 check "PR の head を指している" [ "$(git -C "$ORCA_ROOT/r/pr-1" rev-parse HEAD)" = "$sha" ]
 check "仮のブランチは消す" [ -z "$(git -C "$M" branch --list pr-1)" ]
-check "PR を結び付け直し、In review に置く" called "worktree set --worktree path:$ORCA_ROOT/r/pr-1 --pr 1 --workspace-status in-review --display-name r: PR の題名 1 --comment auto: PR #1 の対応のために worktree を作成 --json"
+check "PR を結び付け直し、In review に置く" called "worktree set --worktree path:$ORCA_ROOT/r/pr-1 --comment 【通知】auto: PR #1 の対応のために worktree を作成 --json --pr 1 --workspace-status in-review --display-name r: PR の題名 1"
 check "push できるように upstream を付ける" [ "$(git -C "$ORCA_ROOT/r/pr-1" rev-parse --abbrev-ref 'feat-x@{upstream}')" = origin/feat-x ]
 check "記録する" [ "$(cut -f2 "$S/adopts.tsv" | tr '\n' ' ')" = "creating creating created " ]
 check "同じ回にはエージェントを起動しない" no_launch
@@ -1131,7 +1187,7 @@ pr 1 feat-x CONFLICTING SUCCESS DIRTY "" false "$sha"
 adopt_config
 : >"$FAKE/create-then-block"
 run
-check "人に上げる" called "worktree set --worktree path:$ORCA_ROOT/r/pr-1 --comment PR #1 の取り込みが途中で止まった（branch が feat-x になっていない） --json --unread --workspace-status needs-decision"
+check "人に上げる" called "worktree set --worktree path:$ORCA_ROOT/r/pr-1 --comment 【通知】PR #1 の取り込みが途中で止まった（branch が feat-x になっていない） --json --unread --workspace-status needs-decision"
 check "作れたとは記録しない" [ "$(cut -f2 "$S/adopts.tsv" | tr '\n' ' ')" = "creating creating " ]
 
 setup "前の回が、worktree を作ってから切り替えるまでの間で止まった"
@@ -1761,7 +1817,7 @@ qrow "$((t0 - 1))" creating - 1
 qrow "$t0" launching - 1
 qcreated 1
 LAUNCH_UNKNOWN_AFTER=0 run
-check "人に上げる" called "--comment worker を起動できたか分からない: #1 --json --unread --workspace-status needs-decision"
+check "人に上げる" called "--comment 【通知】worker を起動できたか分からない: #1 --json --unread --workspace-status needs-decision"
 check "閉じる" [ "$(states)" = "creating launching unknown " ]
 check "起動し直さない" no_launch
 LAUNCH_UNKNOWN_AFTER=0 run
@@ -1819,7 +1875,7 @@ check "作り直さず、同じ worktree で起動し直す" [ "$(count 'worktre
 check "3 回まで" [ "$(count 'agent launch')" = 3 ]
 run
 check "それ以上は起動しない" [ "$(count 'agent launch')" = 3 ]
-check "人に上げる" called "--comment worker の起動に 3 回失敗: #1 --json --unread --workspace-status needs-decision"
+check "人に上げる" called "--comment 【通知】worker の起動に 3 回失敗: #1 --json --unread --workspace-status needs-decision"
 
 q_setup "ラベルを外し損ねても、同じ T では起動しない"
 issue 1
@@ -1854,7 +1910,7 @@ qwt q1b 1 in-progress "[]" 2 issue-1-again
 run
 check "古い方に起動する" called "agent launch --agent claude --worktree path:$(p q1) "
 check "新しい方には起動しない" not_launched q1b
-check "新しい方を人に上げる" called "worktree set --worktree path:$(p q1b) --comment 同じ issue の worktree が 2 つある。こちらは自動では使わない: #1 --json --unread --workspace-status needs-decision"
+check "新しい方を人に上げる" called "worktree set --worktree path:$(p q1b) --comment 【通知】同じ issue の worktree が 2 つある。こちらは自動では使わない: #1 --json --unread --workspace-status needs-decision"
 
 # q_step2 <ケース名>: worktree は作れたが、worker はまだ起動していない (creating の後)
 q_step2() {
@@ -1895,7 +1951,7 @@ qcreated 1
 qrow 100 creating - 1
 run
 check "worker を起動しない" no_launch
-check "人に上げ、理由を書く" called "--comment 起動の前に対象外になった: #1 (no-agent) --json --unread --workspace-status needs-decision"
+check "人に上げ、理由を書く" called "--comment 【通知】起動の前に対象外になった: #1 (no-agent) --json --unread --workspace-status needs-decision"
 run
 check "同じカードを書き直さない" [ "$(count '起動の前に対象外になった')" = 1 ]
 
@@ -1952,7 +2008,7 @@ qwt q3 3 in-progress "$(agent working t1:l1 x "$(($(date +%s) * 1000))")"
 qwt q4 4 needs-decision "$(agent done t1:l1 x 5000)"
 qwt q5 5 in-progress
 run
-check "Needs decision に上げる" called "worktree set --worktree path:$(p q1) --comment PR を出さずに終了: #1 --json --unread --workspace-status needs-decision"
+check "Needs decision に上げる" called "worktree set --worktree path:$(p q1) --comment 【通知】PR を出さずに終了: #1 --json --unread --workspace-status needs-decision"
 check "PR のある worktree は上げない" not_called "PR を出さずに終了: #2"
 check "draft でない PR に「ready 判断」は付けない" not_called "ready 判断: #20"
 check "動いているものは上げない" not_called "PR を出さずに終了: #3"
@@ -1971,7 +2027,7 @@ setup "キュー: working のまま 2 時間更新が無い"
 qwt q1 1 in-progress "$(agent working t1:l1 x "$((($(date +%s) - 7300) * 1000))")"
 qwt q2 2 in-progress "$(agent working t1:l1 x "$((($(date +%s) - 7000) * 1000))")"
 run
-check "未読と「停止の疑い」(列は動かさない)" called "worktree set --worktree path:$(p q1) --comment 停止の疑い: #1（2 時間更新が無い） --json --unread"
+check "未読と「停止の疑い」(列は動かさない)" called "worktree set --worktree path:$(p q1) --comment 【通知】停止の疑い: #1（2 時間更新が無い） --json --unread"
 check "2 時間たっていなければ付けない" not_called "停止の疑い: #2"
 
 setup "キュー: draft の PR が終わって CI が緑 → ready 判断"
@@ -1988,7 +2044,7 @@ draft_pr 36 issue-5-fix SUCCESS
 pending term_1 t1:l1 q5 sid-1
 term term_1 q5 | terms
 run
-check "未読と「ready 判断」(列は動かさない)" called "worktree set --worktree path:$(p q1) --comment ready 判断: #31 --json --unread"
+check "未読と「ready 判断」(列は動かさない)" called "worktree set --worktree path:$(p q1) --comment 【通知】ready 判断: #31 --json --unread"
 check "CI が緑でなければ付けない" not_called "ready 判断: #32"
 check "エージェントが動いていれば付けない" not_called "ready 判断: #33"
 check "Needs decision のカードの理由を上書きしない" not_called "ready 判断: #34"
@@ -2002,7 +2058,7 @@ qwt q1 1 in-progress "[]" 1
 qwt q1b 1 in-progress "$(agent done)" 2 issue-1-again
 draft_pr 35 issue-1-again SUCCESS
 run
-check "上げる" called "worktree set --worktree path:$(p q1b) --comment 同じ issue の worktree が 2 つある。こちらは自動では使わない: #1 --json --unread --workspace-status needs-decision"
+check "上げる" called "worktree set --worktree path:$(p q1b) --comment 【通知】同じ issue の worktree が 2 つある。こちらは自動では使わない: #1 --json --unread --workspace-status needs-decision"
 check "同じ回に上書きしない" not_called "ready 判断: #35"
 
 # ---- キュー: worker の着手前の再確認 (check) ----

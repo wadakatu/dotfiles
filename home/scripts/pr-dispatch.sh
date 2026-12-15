@@ -98,6 +98,31 @@ orca_set() {
         jq -e '[.. | objects | .warnings? // empty | .[]?] | length == 0' <<<"$out" >/dev/null 2>&1
 }
 
+# 一覧の取得後に人やエージェントが書いたメモも残すため、通知の直前に読み直す。
+# 「【通知】」で始まる先頭 1 行だけを自動更新する。以前の版の定型文は完全一致だけ置き換える。
+notify_worktree() {
+    local wt=$1 notice=$2 comment
+    shift 2
+    local args=(--worktree "path:$wt")
+    if comment=$(orca worktree show --worktree "path:$wt" --json 2>/dev/null |
+        jq -er --arg path "$wt" --arg notice "$notice" '
+            select(.ok == true) | .result.worktree | select(.path == $path)
+            | .comment | select(type == "string")
+            | if startswith("【通知】") then sub("\\A【通知】[^\n]*\n?"; "")
+              elif test("\\Aauto: (sync-pr|fix-ci|review-pr-comments) [(]#[0-9]+[)]\\z")
+                or test("\\Aauto: PR #[0-9]+ の対応のために worktree を作成\\z")
+                or test("\\Aマージ可: #[0-9]+\\z") then ""
+              else . end
+            | "【通知】" + $notice + (if . == "" then "" else "\n" + . end)' 2>/dev/null); then
+        args+=(--comment "$comment")
+    else
+        # 内容が分からないときも、列や未読、PR との紐付けはこれまでどおり更新する。
+        log "WARN: カードを読めないため、メモの更新を見送り → $wt"
+        [ "$#" -gt 0 ] || return 1
+    fi
+    orca_set "${args[@]}" --json "$@"
+}
+
 # cfg <key> <default>: 設定の値。ファイルはシェルとして読まない (書かれた値を実行しない)。
 cfg() {
     local v
@@ -222,11 +247,11 @@ board() {
         flagged=$((flagged + 1))
         return 0
     fi
-    local args=(--worktree "path:$wt" --comment "$comment" --json)
+    local args=()
     [ "$status" = "completed" ] || args+=(--unread)
     [ "$status" = "-" ] || args+=(--workspace-status "$status")
     # 書けていないのに覚えると、その通知は二度と出ない。
-    if orca_set "${args[@]}"; then
+    if notify_worktree "$wt" "$comment" "${args[@]}"; then
         printf '%s\n' "$key" >>"$BOARD_FILE"
         log "board $reason → ${wt#"$ORCA_ROOT"/}: $comment"
         flagged=$((flagged + 1))
@@ -692,7 +717,7 @@ while IFS=$'\t' read -r slug branch num url head mergeable ci threads merge_stat
     fi
     if launch_agent "$key" "$wt" "$prompt" "$op" "$t0"; then
         printf '%s\n' "$key" >>"$STATE_FILE"
-        orca worktree set --worktree "path:$wt" --comment "auto: $action (#$num)" --json >/dev/null 2>&1 || true
+        notify_worktree "$wt" "auto: $action (#$num)" || true
         log "launch $action → $pr"
         launched=$((launched + 1))
         started="$started$wt"$'\n'
@@ -751,8 +776,8 @@ adopt_pr() {
     git -C "$wt" branch -q --set-upstream-to="origin/$branch" "$branch" >/dev/null 2>&1 ||
         log "WARN: adopt $pr: upstream を設定できない ($wt)"
     # branch を切り替えると Orca の PR との結び付きが外れるので、付け直す。カードは PR のある作業の列 (In review) に置く。
-    orca_set --worktree "path:$wt" --pr "$num" --workspace-status in-review --display-name "$name" \
-        --comment "auto: PR #$num の対応のために worktree を作成" --json ||
+    notify_worktree "$wt" "auto: PR #$num の対応のために worktree を作成" \
+        --pr "$num" --workspace-status in-review --display-name "$name" ||
         log "WARN: adopt $pr: カードを書けない ($wt)"
     adopt_log "$pr" created "$oid" || true # 起動は、setup が終わってから (adopt_ready)
     log "adopt $pr → ${wt#"$ORCA_ROOT"/}"
