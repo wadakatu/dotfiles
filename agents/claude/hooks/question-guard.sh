@@ -14,6 +14,8 @@ export LC_ALL=en_US.UTF-8
 input=$(cat)
 [ -n "${ORCA_WORKTREE_ID:-}" ] || exit 0
 [ "$(jq -r '.stop_hook_active // false' <<<"$input")" = "true" ] && exit 0
+# 作業キューに残りがあれば、work-queue.sh の hook-stop が「聞かずに続けて」と差し戻す。逆向きの差し戻しを重ねない。
+[ "$("$(dirname "$0")/work-queue.sh" remaining "$(jq -r '.session_id // ""' <<<"$input")")" -gt 0 ] 2>/dev/null && exit 0
 
 last=$(jq -r '.last_assistant_message // ""' <<<"$input" | awk 'NF' | tail -n 1)
 printf '%s' "$last" | grep -Eq '[?？][[:space:]）)」』*]*$' || exit 0
