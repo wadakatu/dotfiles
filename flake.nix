@@ -97,6 +97,13 @@
     in
     {
       inherit darwinConfigurations;
-      checks.${system} = builtins.mapAttrs (_: darwin: darwin.system) darwinConfigurations;
+      checks.${system} = nixpkgs.lib.mapAttrs' (name: darwin:
+        nixpkgs.lib.nameValuePair "darwin-${name}" darwin.system
+      ) darwinConfigurations // {
+        static = import ./tests/static.nix {
+          pkgs = nixpkgs.legacyPackages.${system};
+          src = self.outPath;
+        };
+      };
     };
 }
