@@ -277,7 +277,7 @@ home 側で直接編集した場合は同じ対応でリポジトリへ取り込
 ## Codex の設定
 
 Codex は設定を層で重ねる。優先度の高い順に CLI 引数 > プロジェクトの `.codex/config.toml` >
-profile > user（`~/.codex/config.toml`）> system（`/etc/codex/config.toml`）
+profile > user（`~/.codex/config.toml`）> ワークスペースから配布される既定値（ある場合）> system（`/etc/codex/config.toml`）
 （[Configuration precedence](https://learn.chatgpt.com/docs/config-file/config-basic)）。
 `~/.codex/config.toml` には手で書いた設定と、Codex・Desktop が自分で書く状態（projects の trust、
 hooks.state、plugins、tui、desktop、`notify` など）が混ざるので、手で書いた部分だけを system 層に置く。
@@ -288,8 +288,13 @@ hooks.state、plugins、tui、desktop、`notify` など）が混ざるので、�
 | `agents/claude/hooks/branch-guard.sh` | `/etc/codex/hooks.json` の PreToolUse | 同上。スクリプトは store に固定 |
 | `agents/codex/AGENTS.md` | `~/.codex/AGENTS.md` | Home Manager の out-of-store symlink |
 
+通常は [GPT-6.3 Astra](https://learn.chatgpt.com/docs/models?surface=cli) を Medium で使う。
+長時間かけて試行と検証を繰り返すときだけ [Persistent モード](https://learn.chatgpt.com/docs/long-running-work) を使う。
+デスクトップアプリではモデル選択の ∞ を選ぶ。
+CLI では [`/model --reasoning=persistent`](https://learn.chatgpt.com/docs/developer-commands?surface=cli#set-the-active-model-with-model) で現在のセッションだけ切り替え、`/status` で確認する。
+
 - **user 層が勝つ**。system 層に置いたキーが `~/.codex/config.toml` にも残っていると、user 側の値が黙って使われる。
-  `/model` や Desktop の設定画面は user 層に書き戻すので、ときどき下の重複チェックを回す。
+  モデル選択画面で既定値を変えると user 層に保存されるので、意図した設定にならないときは下の重複チェックを回す。
 - テーブルはキー単位でマージされ、system 層のエントリ（例: `network.domains`）は user 層から消せない。外すときはリポジトリを直して rebuild する。
 - `/etc/codex/config.toml` は誰でも読め、このリポジトリも公開なので、トークンや社内の値は置かない（user 層に書く）。
 - サンドボックス内の通信は `network.domains` のドメインだけ（`features.network_proxy`）。それ以外は `CONNECT tunnel failed, response 403` で止まるので、
@@ -328,8 +333,8 @@ system 層と `~/.codex/hooks.json` の両方から 2 回実行される（ど�
    ```
 3. `sudo darwin-rebuild switch --flake .#<name>`。`ls -l /etc/codex/ ~/.codex/AGENTS.md` でリンクを確認する
    （`~/.codex/AGENTS.md.before-hm` は Home Manager が退避した旧ファイル）。
-4. `~/.codex/config.toml` から `agents/codex/config.toml` にあるキーを消す（トップレベルの 7 キーと、
-   `[features]`、`[permissions.local-dev]` 以下、`[mcp_servers.openaiDeveloperDocs]`）。重複チェックが空になればよい。
+4. 重複チェックに出たキーのうち、system 層に任せるものだけを `~/.codex/config.toml` から消す。
+   `[permissions.local-dev.network.domains]` などにある user 層固有の設定は残す。
 5. `~/.codex/hooks.json` の PreToolUse から branch-guard のグループ（`~/.codex/hooks/branch-guard.sh` を呼ぶもの）を消す。
    後ろの Orca の hook の位置がずれて trust が外れるので、次の手順で trust し直す。
 6. `codex` を起動し、`/hooks` で branch-guard が managed と表示されること、Orca の PreToolUse を trust し直すこと、

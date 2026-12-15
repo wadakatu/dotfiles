@@ -4,17 +4,15 @@
 # /etc 経由で誰でも読め、リポジトリも公開なので、トークンや社内の値は置かない (それらは ~/.codex/config.toml へ)。
 # 手で書いた設定だけを置く。Codex / Desktop / Orca が書くもの (projects, hooks.state, plugins, notify など) は置かない。
 
-model = "gpt-6-astra"
-model_reasoning_effort = "high"
+model = "gpt-6.3-astra"
+model_reasoning_effort = "medium"
 service_tier = "default"
 approval_policy = "on-request"
 approvals_reviewer = "auto_review"
 default_permissions = "local-dev"
-personality = "pragmatic"
 
 [features]
 hooks = true
-js_repl = false
 # 下の network.domains を実際に効かせる (無効だと通信は無制限)。experimental。
 # proxy は HTTP(S) だけを通すので、サンドボックス内の SSH (git@github.com:) は名前解決できなくなる。remote は HTTPS を使う。
 network_proxy = true
