@@ -62,6 +62,7 @@
           modules = [
             determinate.darwinModules.default
             home-manager.darwinModules.home-manager
+            (import ./modules/home-manager-docs.nix { revision = nixpkgs.rev; })
             ./modules/homebrew.nix
             ./modules/codex.nix
             ./system/defaults.nix
