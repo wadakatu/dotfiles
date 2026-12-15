@@ -8,6 +8,9 @@
 # ~/.claude/CLAUDE.md もここで写しから置く (マージから次の実行で効く)。
 { pkgs, dotfilesDir }:
 name:
+# 起動時は main の写しを読むため、登録したスクリプトの欠落は評価時に検出する。
+assert pkgs.lib.assertMsg (builtins.pathExists (./scripts + "/${name}.sh"))
+  "LaunchAgent ${name}: home/scripts/${name}.sh がありません";
 pkgs.writeShellScript "${name}-launcher" ''
   set -euo pipefail
   live="$HOME/.local/share/dotfiles-live"

@@ -183,6 +183,21 @@ nix flake check --show-trace
 新しいNixファイルはGitの追跡対象でないとflakeから見えない。追加後はビルド前に
 `git add <file>` する。
 
+## 変更の検証
+
+Apple Silicon Mac ではリポジトリ直下で次を実行する。システムへの適用は行わない。
+
+```bash
+nix flake check --no-update-lock-file --show-trace
+bash .github/scripts/test.sh
+```
+
+- Nix は全ホストをビルドし、登録した LaunchAgent のスクリプトがソースに存在することを確認する。
+  `tests/static.nix` で GitHub Actions、シェル（ShellCheck の error）、Python の構文と摩擦レポートの自己テスト、JSON・TOML の構文も検査する。
+- CI では Linux で全構成を評価し、macOS でビルドと静的検査を行う。入力の変更に必要な `flake.lock` の更新漏れはエラーになる。
+- `tests/*.sh` は Linux と macOS の両方で自動検出する。BSD find と xattr を使う `tm-exclude.sh` は macOS 専用。macOS の CI は子プロセスも Bash 3.2 に揃える。
+- Homebrew のインストール、ログイン後の launchd の動作、外部サービスとの連携はビルドだけでは確認できない。
+
 ## エージェントの設定とスキル
 
 Claude Code と Codex の設定・自作スキルは `agents/` に実体を置き、リポジトリを正とする。
