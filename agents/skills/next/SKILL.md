@@ -21,7 +21,7 @@ PR の状態確認 → （マージ済みなら）default ブランチ同期 →
 2. **default ブランチの同期とローカル掃除**（PR がマージ済みのときだけ）
     - **Orca が管理する worktree にいるとき**（`orca worktree current --json` が `"ok": true` で `isMainWorktree` が false）:
         - switch・pull・ブランチ削除はしない（default ブランチは main checkout で使用中なので worktree では switch できない）
-        - `orca worktree set --worktree current --workspace-status completed --comment "merged #<番号>" --json` でボードを Done にする
+        - `orca worktree set --worktree current --workspace-status completed --comment "#<番号> マージ済み。<結果か残る確認事項>" --json` でボードを Done にする
         - この worktree 自体は消さない（自分のタブごと閉じるため）。worktree-gc が削除条件を確かめて消す
     - それ以外（main checkout や Orca 外）:
         - default ブランチ（`gh repo view --json defaultBranchRef` で確認）へ switch → `git pull --ff-only`
@@ -55,7 +55,9 @@ PR の状態確認 → （マージ済みなら）default ブランチ同期 →
 5. **着手**
     - **「次: 〜」と簡潔に提示してから**着手する。マージ前の PR を残して進むときは、その URL も 1 行で示す（マージと auto-merge を掛けるのは人）
     - 次のタスクは default ブランチの最新から始める。マージ前の PR のブランチからは切らない
-        - Orca の worktree にいたとき: `orca worktree create` で作る新しい worktree で始める（この worktree では続けない）。元の worktree はそのまま残す（残った PR の CI・レビュー・conflict への対応は、その worktree で行われる）
+        - Orca では `orca worktree create` で新しい worktree を作り、元の worktree は PR 対応用に残す
+            - 同じ計画の続きは、計画をまとめる親を `--parent-worktree` で指定する。直前の作業がその子なら `orca worktree current --json` の `result.worktree.parent.address.worktree` を使う。独立した仕事や親を特定できない場合は `--no-parent` を明示し、今いる worktree が自動で親になるのを防ぐ
+            - `--comment "<着手の前提>。次は<最初の作業>"` を作成時に付ける。作成後に `orca worktree show --worktree "id:<作成した worktree の id>" --json` で親とメモを確認する
         - それ以外: `git fetch origin` のあと `git switch -c <新しいブランチ> origin/<default ブランチ>`。未コミットの変更が残っていたら止まって報告する。マージ前の PR のブランチは消さない
     - 以降は通常のフロー（実装 → 検証 → `/pr`）に従う
 

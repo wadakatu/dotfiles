@@ -37,9 +37,9 @@ description: 実装が一区切りつき、変更をレビューに出す段階�
     - リポジトリで auto-merge が使えるとき（`gh api repos/<owner/repo> --jq .allow_auto_merge` が true）は、報告の最後に人がそのまま実行できる 1 行を添える: `gh pr merge <番号> -R <owner/repo> --auto --<方法>`（draft なら先頭に `gh pr ready <番号> -R <owner/repo> &&`）。方法はリポジトリの規約、無ければ直近のマージに合わせる。自分では実行しない
 
 7. **Orca への書き戻し**（Orca が管理する worktree のときだけ）
-    - `orca worktree current --json` が `"ok": true` のときに、次の 2 つを実行する
-        - `orca reference add <PR の URL> --worktree current --json`
-        - `orca worktree set --worktree current --workspace-status in-review --comment "PR #<番号>" --json`
+    - PR の作業ディレクトリで `orca worktree current --json` を読み、既存のメモを確認する。`"ok": true` で作業対象と一致したときだけ、次の 2 つを行う
+        - `orca reference add "<PR の URL>" --worktree current --json` でリンクを付ける
+        - 未解決の判断待ちなら列と質問を残す。それ以外は `orca worktree set --worktree current --workspace-status in-review --comment "PR #<番号>。<検証結果と次の確認点>" --json` で更新する。draft なら ready にする条件を明記する
     - `"ok": false`（Orca 外）やコマンドの失敗は無視する。PR 作成は成功として扱う
 
 ## PR 本文の形

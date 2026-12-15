@@ -104,7 +104,7 @@ VERIFY_PROBE=$(sed -n 's/^verify_probe=//p' "$CFG" 2>/dev/null | tail -n 1)
    - **CI が緑で、head が変わっていたとき**（`gh pr view --json headRefOid` が検証した HEAD と違う）: 先に、`git rev-parse HEAD` がその head と同じで `git status --porcelain` が空なのを確かめる。手順 3〜4 のテストを流し直し（赤なら直さずに止まる: `#<N>: PR #<番号> の CI の修正の後にテストが赤`）、手順 7 を 1 回だけやり直して、本文の「検証」の行と実機の節を**両方**、新しい結果で書き直す（`gh pr edit --body-file`。古い節は節ごと消す。`/fix-ci` が足した「以後は未再検証」の行も一緒に消える）。やり直しが未検証なら、古い表を残さない。置くのは、`実機は未検証（<理由>）` と書いた「検証」の行と、`env-blocked` のときの skill の節だけ。
    - 書き直したら `gh pr view --json body,headRefOid` で確かめる: 「検証」の行の 7 桁が head の先頭と同じ。結果が証拠なら、節の最初の 40 桁が head と同じ。結果が未検証なら（`env-blocked` の節を置いたときも）、40 桁は照合せず、古い表と「以後は未再検証」の行が残っていないことを見る。
    - 確かめられない（ローカルの HEAD が head と違う、作業ツリーが空でない、`gh pr view` か `gh pr edit` が 2 回続けて失敗した、やり直しの間に head がまた変わった、書いたのに合わない）→ やり直しを重ねず、「止まり方」で止まる（`#<N>: PR #<番号> の本文の検証を head に合わせられない`）。
-10. **終わる**: `orca worktree set --worktree current --workspace-status in-review --comment "draft PR #<PR 番号>" --json`。
+10. **終わる**: `orca worktree set --worktree current --workspace-status in-review --comment "draft PR #<PR 番号>。<検証結果と ready にする前の確認点>" --json`。
     **ready にはしない**（draft を人が見て ready にする）。
     - 手順 7 で証拠として使った節か、そのときの skill の報告が、期待と違う結果を 1 つでも示しているときは、`in-review` にせず
       `--workspace-status needs-decision --unread --comment "#<N>: draft PR #<番号> の実機の結果が期待と違う"` にして終える。

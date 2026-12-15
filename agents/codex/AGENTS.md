@@ -30,9 +30,14 @@
 - 依頼の対象として示された範囲（クラウドのプロジェクト・アカウントなど）の外に触ること。読み取りでも先に聞く。範囲外は別チームの持ち物のことがあり、聞かずにログを引こうとして止められたことがある。聞かずに済ませるなら、報告に「範囲外なので未確認」と書く。
 - 上記以外の破壊的・不可逆な操作（force push を除く履歴書き換え、データやクラウド資源の削除）。
 
-止まって聞くとき、Orca の worktree にいれば `orca worktree set --worktree current --workspace-status needs-decision --unread --comment "<何を判断してほしいか 1 行>" --json` でボードの Needs decision 列にカードを移す。判断をもらったら `--workspace-status in-progress --read` に戻す。（`needs-decision` は Needs decision 列の内部名。UI で列を作り直すと `status-<番号>` になるので、そのときは内部名を付け直す。）結果に `warnings` が出たら列が無いか内部名が変わっているので、未読マークと一言だけで知らせて報告する。
+### Orca の作業一覧
 
-Orca の worktree で作業するときは、何の作業か固まった時点で（遅くとも PR を出すときに）`orca worktree set --worktree current --display-name "<リポジトリ>: <何の作業か>" --json` でカードに名前を付ける。名前は 1 行に収まる日本語にし、ブランチ名や issue のタイトルをそのまま使わない。リポジトリは `api` `front` `auth` `infra` のように短く書く。作業の中身が変わったら付け直す。
+- Orca 内での着手・再開時とカードの更新前に、作業ディレクトリで `orca worktree current --json` を読み、カードとメモを確認する。候補が複数なら `orca worktree ps --json` で照合し、`--worktree current` の `current` を対象の `address.worktree` に置き換える。特定できないカードは更新しない。
+- 作業が固まったら、遅くとも PR を出すまでに `orca worktree set --worktree current --display-name "<リポジトリ>: <何をするか>" --json` で名前を付ける。`api: 招待メールの期限切れを表示` のように日本語で 1 行に収め、ブランチ名や issue の題名は流用しない。作業が変わったら付け直す。対象の issue があれば `orca reference add "<issue の URL>" --worktree current --json` で紐付ける。
+- 同じ目的の worktree はリポジトリをまたいでも共通の親の下に並べる。`orca worktree create` で親から作るなら `--parent-worktree active`、兄弟を作るなら `--parent-worktree "<共通の親のセレクタ>"`、独立した仕事なら `--no-parent` を付ける。Git の分岐元は別に決める。
+- 検証の区切りや中断・引き継ぎの前に `orca worktree set --worktree current --comment "<済んだこと>。次は<作業か再開条件>" --json` で「再現テスト通過。次は画面で期限切れを確認」のように 1 行を残す。親の担当は全体の進捗と次に開く子、子の担当は自分の作業の続きを書く。ユーザーのメモや未解決の判断は残し、秘密情報は書かない。
+
+止まって聞くとき、Orca の worktree にいれば `orca worktree set --worktree current --workspace-status needs-decision --unread --comment "<何を判断してほしいか 1 行>" --json` でボードの Needs decision 列にカードを移す。判断をもらったら `--workspace-status in-progress --read --comment "<決まったことと次の作業>"` に戻す。（`needs-decision` は Needs decision 列の内部名。UI で列を作り直すと `status-<番号>` になるので、そのときは内部名を付け直す。）結果に `warnings` が出たら列が無いか内部名が変わっているので、未読マークと一言だけで知らせて報告する。
 
 ## Verification
 
