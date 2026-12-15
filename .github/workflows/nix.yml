@@ -18,16 +18,14 @@ permissions:
 
 jobs:
   # ── Linux で flake を評価検証 ────────────────────────────
-  # nix flake check は darwinConfigurations を「評価するだけでビルドしない」
-  # (ローカルで build skipped を確認済み)。評価はクロスプラットフォームで
-  # 可能なので、aarch64-darwin 構成でも Linux 上で型・オプション名を検証できる。
+  # Linux でも checks.aarch64-darwin の全構成を評価する。実ビルドは下の macOS job。
   check:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: DeterminateSystems/determinate-nix-action@v3
       - name: nix flake check
-        run: nix flake check --show-trace
+        run: nix flake check --all-systems --no-build --show-trace
       # 無人のエージェントの commit / push を止める hook なので、すり抜けを CI で見張る。
       - name: branch-guard hook
         run: sh tests/branch-guard.sh
@@ -67,7 +65,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: DeterminateSystems/determinate-nix-action@v3
       - name: build darwin system
-        run: nix build .#darwinConfigurations.{work,personal}.system --no-link --show-trace
+        run: nix flake check --show-trace
 
   # ── launchd と同じ macOS 標準の /bin/bash 3.2 でテスト ──────
   # launchd のジョブは home/run-from-main.nix から /bin/bash で動くが、check の bash は 5。
