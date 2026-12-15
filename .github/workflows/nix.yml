@@ -22,7 +22,7 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: DeterminateSystems/determinate-nix-action@v3
       - name: nix flake check
         run: nix flake check --no-update-lock-file --all-systems --no-build --show-trace
@@ -33,7 +33,7 @@ jobs:
   build-darwin:
     runs-on: macos-26
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: DeterminateSystems/determinate-nix-action@v3
       - name: build Darwin systems and run static checks
         run: nix flake check --no-update-lock-file --show-trace
@@ -48,7 +48,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: put /bin/bash first on PATH
         run: |
           mkdir -p "$RUNNER_TEMP/bash32"
