@@ -2,7 +2,7 @@
 #
 # AI ツール (Claude Code / Claude デスクトップ / Codex / Orca / herdr) のログ・キャッシュ・worktree と、
 # 作り直せる開発キャッシュを Time Machine から外し続ける。開発コードの本体 checkout と設定・memory は残す。
-# launchd から 15 分ごとに実行される。定義は home/tm-exclude.nix。
+# launchd から 15 分ごとに実行される。定義は home/launch-agents.nix。
 #
 # 除外は sticky (tmutil addexclusion、項目自体に xattr が付く) で付ける。sudo も Full Disk Access も要らないが、
 # 項目が消えて作り直されると外れ、新しい worktree や版の上がった DB ファイルにも付かない。

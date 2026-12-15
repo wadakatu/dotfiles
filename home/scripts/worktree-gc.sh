@@ -3,7 +3,7 @@
 # worktree と、それに紐づく docker compose プロジェクトを掃除する。
 # 対象は $REPO の worktree と、Orca が管理する全リポの worktree ($ORCA_ROOT 配下)。
 # $FF_CHECKOUTS の checkout は、origin のデフォルトブランチへ fast-forward だけで追従させる。
-# launchd から毎時 0 分に実行される。定義は home/worktree-gc.nix。
+# launchd から毎時 0 分に実行される。定義は home/launch-agents.nix。
 #
 # 手で確認するとき:
 #   DRY_RUN=1 ~/www/personal/dotfiles/home/scripts/worktree-gc.sh
@@ -11,7 +11,7 @@
 set -euo pipefail
 
 # launchd の PATH は /usr/sbin:/usr/bin:/sbin:/bin だけで、docker も nix の git も入らない。
-# ここで通さないとジョブが黙って何もせず終わる。launchd 側 (worktree-gc.nix) でも同じ順で渡しているので、
+# ここで通さないとジョブが黙って何もせず終わる。launchd 側 (launch-agents.nix) でも同じ順で渡しているので、
 # 上書きせず後ろに足す (tests/worktree-gc.sh が偽のコマンドを前に差し込めるように)。
 PATH="$PATH:/etc/profiles/per-user/${USER}/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 export PATH

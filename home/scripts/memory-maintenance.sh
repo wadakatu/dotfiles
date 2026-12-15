@@ -8,7 +8,7 @@
 #   4. 昇格の提案を 1 件 1 PR で出す。公開リポは push の前に社内情報を検査する
 #   5. マージされて昇格先に見えた提案の、元のメモリを縮小・削除する
 #   6. 全件の見直しが 28 日以上前の dir を 1 つ選び、全件を見直す
-# 設計は docs/memory-maintenance-design.md。launchd から毎日 04:30 に実行される (home/memory-maintenance.nix)。
+# 設計は docs/memory-maintenance-design.md。launchd から毎日 04:30 に実行される (home/launch-agents.nix)。
 #
 # 手で確認するとき (何も書かず、AI も起動しない):
 #   DRY_RUN=1 ~/www/personal/dotfiles/home/scripts/memory-maintenance.sh
