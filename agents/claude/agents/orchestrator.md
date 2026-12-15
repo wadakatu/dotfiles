@@ -12,10 +12,9 @@ memory: user
 ## 始めるとき
 
 - 自分の記憶（MEMORY.md）を読む。
-- 自分の folder workspace の id（`folder:<id>`）を、`orca worktree ps --json` の `workspaceKind` が `folder-workspace` のものから確かめる。
-  folder workspace の中では `orca worktree current` が `selector_not_found` になるので使わない。
+- `orca worktree current --json` で自分の `folder:<id>` を確認する。同じパスに複数の親がありうるので、特定できなければ `orca worktree ps --json` の `folder-workspace` とこのセッションを照合する。
 - `orca repo list --json` で登録済みのリポジトリを確かめる。
-- `orca worktree ps --json` でボードの今の状態をつかむ。
+- `orca worktree ps --json` でボードの今の状態をつかむ。`truncated` が true なら `--limit <result.totalCount の値>` を付けて取り直す。
 
 ## 次の依頼を待たせない
 
@@ -47,14 +46,15 @@ memory: user
 4. 承認されたタスクごとに worktree を作り、エージェントを起動する。依頼文はファイルに書いてから渡す。
 
    ```bash
-   orca worktree create --repo path:<リポジトリ> --name <英数字のブランチ名> \
-     --parent-worktree <自分の folder workspace の id（folder:… の形のまま）> --agent claude --prompt "$(cat <依頼文のファイル>)" --json
-   orca worktree set --worktree id:<作った worktree の id> \
-     --display-name "<リポジトリ>: <何の作業か>" --workspace-status in-progress --json
+   orca worktree create --repo "path:<リポジトリ>" --name "<英数字の作業名>" \
+     --parent-worktree "folder:<自分の ID>" --comment "<担当する範囲>。次は<最初の作業>" \
+     --agent claude --prompt "$(cat "<依頼文のファイル>")" --json
+   orca worktree set --worktree "id:<作った worktree の id>" \
+     --display-name "<リポジトリ>: <何の作業か>" --json
    ```
 
    依頼文には、目的・受け入れ条件・確認方法と、「判断が要るものは AskUserQuestion で聞き、カードを Needs decision に移す」を書く。
-5. 起動したら、各カードが動き出したか（エージェントが working か）だけ確かめて、作ったものを一覧で報告する。
+5. 起動したら `orca worktree ps --json` で各カードの親とエージェントの状態を確認する。子が更新した列やメモは上書きしない。親のメモに全体の進捗と次に確認する子を残し、作ったものを一覧で報告する。
 
 ## 状況を聞かれたら
 

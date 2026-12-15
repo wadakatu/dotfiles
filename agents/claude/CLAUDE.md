@@ -102,6 +102,11 @@
 
 判断が要る質問は AskUserQuestion で聞く（文章の質問は Orca のボードにも Needs You にも出ず完了に見え、Stop hook の question-guard.sh が差し戻す）。ツール名・モード名・件数・ファイル名を詰めた 1 段落にせず、本文で「それは何か → 何が困るか → 試した結果 → 選択肢ごとに何が起きるか」を番号付きで 1 つずつ平易に書く。ダイアログの質問文と選択肢は短く、選んだら何が起きるかだけ。数字は判断に効くものだけ（内訳は聞かれたら）。**Why:** 長い質問を「今何を言ってるのかさっぱりわからない」と差し戻された。
 
-Orca の worktree で止まって聞くときは `orca worktree set --worktree current --workspace-status needs-decision --unread --comment "<判断してほしいこと 1 行>" --json` で Needs decision 列へ移し、判断をもらったら `--workspace-status in-progress --read` で戻す。`needs-decision` は列の内部名で、UI で列を作り直すと `status-<番号>` になるので付け直す。結果に `warnings` が出たら（列が無いか内部名が変わった）、未読マークと一言で知らせて報告する。
+### Orca の作業一覧
 
-Orca の worktree では、作業が固まったら（遅くとも PR を出すとき）`orca worktree set --worktree current --display-name "<リポジトリ>: <何の作業か>" --json` でカードに名前を付ける。1 行に収まる日本語で、ブランチ名や issue のタイトルを流用しない。リポジトリは `api` `front` `auth` `infra` のように短く。中身が変わったら付け直す。
+- Orca 内での着手・再開時とカードの更新前に、作業ディレクトリで `orca worktree current --json` を読み、カードとメモを確認する。候補が複数なら `orca worktree ps --json` で照合し、`--worktree current` の `current` を対象の `address.worktree` に置き換える。特定できないカードは更新しない。
+- 作業が固まったら、遅くとも PR を出すまでに `orca worktree set --worktree current --display-name "<リポジトリ>: <何をするか>" --json` で名前を付ける。`api: 招待メールの期限切れを表示` のように日本語で 1 行に収め、ブランチ名や issue の題名は流用しない。作業が変わったら付け直す。対象の issue があれば `orca reference add "<issue の URL>" --worktree current --json` で紐付ける。
+- 同じ目的の worktree はリポジトリをまたいでも共通の親の下に並べる。`orca worktree create` で親から作るなら `--parent-worktree active`、兄弟を作るなら `--parent-worktree "<共通の親のセレクタ>"`、独立した仕事なら `--no-parent` を付ける。Git の分岐元は別に決める。
+- 検証の区切りや中断・引き継ぎの前に `orca worktree set --worktree current --comment "<済んだこと>。次は<作業か再開条件>" --json` で「再現テスト通過。次は画面で期限切れを確認」のように 1 行を残す。親の担当は全体の進捗と次に開く子、子の担当は自分の作業の続きを書く。ユーザーのメモや未解決の判断は残し、秘密情報は書かない。
+
+Orca の worktree で止まって聞くときは `orca worktree set --worktree current --workspace-status needs-decision --unread --comment "<判断してほしいこと 1 行>" --json` で Needs decision 列へ移し、判断をもらったら `--workspace-status in-progress --read --comment "<決まったことと次の作業>"` で戻す。`needs-decision` は列の内部名で、UI で列を作り直すと `status-<番号>` になるので付け直す。結果に `warnings` が出たら（列が無いか内部名が変わった）、未読マークと一言で知らせて報告する。
