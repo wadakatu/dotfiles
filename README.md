@@ -66,12 +66,7 @@ Nix由来のパッケージと設定は `flake.lock` で固定する。Homebrew 
 │   ├── mise.nix
 │   ├── neovim.nix
 │   ├── packages.nix
-│   ├── worktree-gc.nix
-│   ├── pr-dispatch.nix  # PR の自動対応、issue のキュー、再起動で止まったセッションの再開
-│   ├── agent-gc.nix
-│   ├── container-events.nix
-│   ├── memory-maintenance.nix
-│   ├── tm-exclude.nix  # AI ツールのログ・キャッシュ・worktree を Time Machine から外し続ける
+│   ├── launch-agents.nix # 自動実行するジョブの起動条件・引数・ログ
 │   ├── run-from-main.nix  # LaunchAgent が origin/main のスクリプトを動かす起動スクリプト
 │   ├── zsh.nix
 │   ├── scripts/
@@ -82,6 +77,8 @@ Nix由来のパッケージと設定は `flake.lock` で固定する。Homebrew 
 │   │   ├── cleanup-ledger.sh  # 掃除ジョブの共有関数（台帳・「触らない」リスト・規則のスイッチ）
 │   │   ├── agent-gc.sh
 │   │   ├── container-events.sh
+│   │   ├── live-sync.sh
+│   │   ├── tm-exclude.sh
 │   │   └── memory-maintenance.sh  (+ -prompt.md, -schema.json)
 │   └── config/
 │       ├── ghostty/config
@@ -91,18 +88,20 @@ Nix由来のパッケージと設定は `flake.lock` で固定する。Homebrew 
 ├── modules/homebrew.nix
 ├── modules/codex.nix     # /etc/codex/{config.toml,hooks.json}
 ├── system/defaults.nix
+├── system/power.nix     # work のみ
 └── docs/migration-audit.md
 ```
 
 マシンごとの差分（設定名・macOS の short user name・クローン先）は `flake.nix` の
-`darwinConfigurations` に `mkDarwin` の引数として並べる。
+`hosts` にまとめる。キーが `darwinConfigurations` の設定名と `rebuild` の反映先になる。
 
 | 設定名 | ユーザー名 | クローン先 |
 |---|---|---|
 | `work` | `wadakatu` | `~/www/personal/dotfiles` |
 | `personal` | `koyoisono` | `~/Documents/Programming/dotfiles` |
 
-新しい Mac を足すときは `mkDarwin { ... }` を1つ追加する。以下の `<name>` は該当する設定名に読み替える。
+同じ用途の Mac では既存の設定名を使う。用途を増やすときは `hosts` に1件追加し、固有の設定は `extraModules` に渡す。CI のビルド対象にも自動で加わる。
+以下の `<name>` は該当する設定名に読み替える。
 flake は純粋評価なので `$USER` を実行時に読んで切り替えることはしない（`--impure` が必要になるため）。
 
 ## 前提
@@ -123,7 +122,7 @@ git clone https://github.com/wadakatu/dotfiles.git ~/www/personal/dotfiles
 cd ~/www/personal/dotfiles
 
 # 評価とビルド。ユーザー環境にはまだ適用しない
-nix flake check --no-update-lock-file path:. --show-trace
+nix flake check --no-build --no-update-lock-file path:. --show-trace
 nix build path:.#darwinConfigurations.<name>.system --no-link --show-trace
 ```
 
@@ -177,8 +176,8 @@ sudo darwin-rebuild switch --flake .#<name>
 
 # input更新。lockfile差分とビルド結果を確認してから適用する
 nix flake update
+# 登録した全構成をビルドする。評価だけなら --no-build を付ける
 nix flake check --show-trace
-darwin-rebuild build --flake .#<name>
 ```
 
 新しいNixファイルはGitの追跡対象でないとflakeから見えない。追加後はビルド前に
@@ -377,6 +376,8 @@ flake では相対パスを渡すと flake source の store コピーを指し�
 memory-maintenance / agent-gc）も同じ値を見るので、クローン先を変えるときは `dotfilesPath` を直して
 `darwin-rebuild switch` する。
 
+起動条件と引数は `home/launch-agents.nix` の `jobs` にまとめている。ジョブ名から `home/scripts/<名前>.sh` と `~/Library/Logs/<名前>.log` が決まる。スクリプトを置いただけでは自動実行されない。
+
 これらの LaunchAgent は作業ツリーのスクリプトを直接は動かさない。`home/run-from-main.nix` の起動スクリプトが
 `home/scripts/live-sync.sh` で `origin/main` の `home/scripts` と `agents` を `~/.local/share/dotfiles-live/<コミット>/` に取り出し、
 その写しを実行する（fetch は 15 分に 1 回まで）。`current` が最新の版を指す symlink で、スキルと rules もここから読む。
@@ -398,7 +399,7 @@ checkout でブランチ作業をしていても無人で動くのはマージ�
 ## worktree / コンテナの自動掃除
 
 worktree ごとに docker compose の環境を立てるリポでは、worktree を放置するとコンテナと
-bridge network が積み上がり、docker のサブネットプールが枯れる。`home/worktree-gc.nix` が定義する LaunchAgent が毎時 0 分に
+bridge network が積み上がり、docker のサブネットプールが枯れる。`home/launch-agents.nix` が定義する LaunchAgent が毎時 0 分に
 `home/scripts/worktree-gc.sh` を回してこれを掃除する。
 
 対象のリポは公開リポに置かず、手元の `~/.config/worktree-gc.env` に書く（無ければ何もしない）:
@@ -568,7 +569,7 @@ launchctl kickstart -k gui/$(id -u)/org.nix-community.home.worktree-gc  # 即時
 ```
 
 閾値や除外を変えるだけなら `darwin-rebuild` は不要（LaunchAgent は `origin/main` のスクリプトを動かすので、
-マージすれば次の実行から効く）。実行時刻を変えるときだけ `worktree-gc.nix` を直して rebuild する。
+マージすれば次の実行から効く）。実行時刻を変えるときだけ `launch-agents.nix` を直して rebuild する。
 
 ## PR の自動対応と issue のキュー
 
@@ -602,7 +603,7 @@ ready にするのは人。キューへの供給は `/issue-queue plan` と `/is
 
 ## 放置セッションの検出と停止
 
-`home/agent-gc.nix` の LaunchAgent が 10 分ごとに `home/scripts/agent-gc.sh scan --auto` を回す。巡回は worktree-gc と同じく
+`home/launch-agents.nix` の LaunchAgent が 10 分ごとに `home/scripts/agent-gc.sh scan --auto` を回す。巡回は worktree-gc と同じく
 origin/main の写しを動かす（`home/run-from-main.nix`。手で打つ `agent-gc` は checkout のまま）。
 idle が 24 時間（memory pressure が WARN 以上なら 12 時間）を超え、Orca でも done のまま放置された
 Claude / Codex のセッションを見つけると通知する。pr-dispatch が自動で起動したセッションは、指示のまま終わって 10 分で候補になる（人が続きを打ったもの・最後の発言が質問か取れないものは普通の閾値）。巡回が止めるのは、規則 `session_autostop` を有効にしたときだけ（下）。設計は `docs/agent-gc-design.md`。
@@ -638,7 +639,7 @@ Claude の行の「戻らないもの」には、`--resume` で戻らない裏�
 
 Docker はコンテナを起動し直すたびに終了コードと OOMKilled を戻すので、restart policy で戻ったコンテナは後から
 `docker inspect` しても落ちた理由が分からない。VM のカーネルログもメモリ不足 1 回分で上書きされる。
-`home/container-events.nix` の LaunchAgent が `home/scripts/container-events.sh` を常駐させ、`docker events` の
+`home/launch-agents.nix` の LaunchAgent が `home/scripts/container-events.sh` を常駐させ、`docker events` の
 die / oom を落ちたその場で記録する。
 
 対象のコンテナは公開リポに置かず、手元の `~/.config/container-events.env` に書く（無ければ何も記録しない）:
@@ -678,7 +679,7 @@ launchctl kickstart -k gui/$(id -u)/org.nix-community.home.container-events  # �
 ## auto memory の自動整理
 
 Claude Code の auto memory（`~/.claude/projects/<p>/memory/`）と、全リポ共通の共有メモリ
-（`~/.claude-shared-memory/`、`agents/claude/CLAUDE.md` が `@import` する）を、`home/memory-maintenance.nix`
+（`~/.claude-shared-memory/`、`agents/claude/CLAUDE.md` が `@import` する）を、`home/launch-agents.nix`
 の LaunchAgent が毎日 04:30 に `home/scripts/memory-maintenance.sh` で整理する。設計と判断の経緯は
 `docs/memory-maintenance-design.md`。
 
