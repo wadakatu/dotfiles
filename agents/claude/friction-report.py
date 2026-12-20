@@ -48,8 +48,9 @@ PREP_FAILURES = [
 ]
 GIT_OPS = ("commit", "switch", "checkout")
 # エージェントが使い捨ての clone を置く場所。ここの主 checkout は人が作業する checkout ではない
+# gettempdir() は書き込みを試すので、読み取り専用の環境でも読み込めるよう TMPDIR を直接読む
 SCRATCH_ROOTS = tuple(os.path.realpath(p) + "/" for p in (
-    "/tmp", "/private/tmp", tempfile.gettempdir(), os.path.expanduser("~/.claude")))
+    "/tmp", "/private/tmp", os.environ.get("TMPDIR") or "/tmp", os.path.expanduser("~/.claude")))
 JST = datetime.timezone(datetime.timedelta(hours=9))
 
 
@@ -111,27 +112,43 @@ def bash_sig(result: str) -> str:
 
 
 def segments(cmd: str) -> list[list[str]]:
-    """Bash のコマンドを、区切り (; & | ( ) 改行) ごとの単語の列に分ける。リダイレクトとその行き先は落とす。"""
+    """Bash のコマンドを、区切り (; & | 改行) ごとの単語の列に分ける。
+
+    サブシェルの出入りは ["("] / [")"] の列で示す。$( … ) の中は読み飛ばし、外の語は "$" を含む 1 語として残す。
+    リダイレクトとその行き先は落とす。
+    """
     cmd = HEREDOC.sub(lambda m: m.group(0).split("\n", 1)[0], cmd.replace("\\\n", " "))
-    # shlex は語の途中の # (${p#* }) もコメントにするので、空白の後でない # は退避して戻す
-    cmd = re.sub(r"(?<=\S)#", "\0", cmd)
+    # shlex は語の途中の # (${p#* }) もコメントにするので、空白の後でない # は退避して戻す。
+    # コメントは改行まで読み捨てられるので、行頭に区切りを足して次の行と繋がらないようにする
+    cmd = re.sub(r"(?<=\S)#", "\0", cmd).replace("\n", "\n;")
     lex = shlex.shlex(cmd, posix=True, punctuation_chars=SEPARATORS + "<>")
     lex.whitespace, lex.whitespace_split = " \t\r", True
     try:
         tokens = [t.replace("\0", "#") for t in lex]
     except ValueError:  # 閉じていない引用符。区切りだけで粗く分ける
         tokens = re.sub(r"[;&|()\n]+", " ; ", cmd).split()
-    out, cur, skip = [], [], False
+    out, cur, skip, subst = [], [], False, 0
     for t in tokens:
-        if skip:
+        if t and not t.strip(SEPARATORS + "<>"):  # 記号の並び。shlex は続く記号を 1 語にする (");" "2>&1" の ">&")
+            for i, ch in enumerate(t):
+                if subst:
+                    subst += (ch == "(") - (ch == ")")
+                elif ch == "(" and i == 0 and cur and cur[-1].endswith("$"):
+                    subst = 1
+                elif ch in "<>":
+                    if cur and cur[-1].isdigit():
+                        cur.pop()
+                    skip = True
+                elif ch in "()":
+                    out += [cur, [ch]]
+                    cur = []
+                else:
+                    out.append(cur)
+                    cur = []
+        elif subst:
+            continue
+        elif skip:
             skip = False
-        elif t and not t.strip(SEPARATORS):
-            out.append(cur)
-            cur = []
-        elif t and not t.strip(SEPARATORS + "<>"):  # 2>&1 は 2 / >& / 1 に割れる
-            if cur and cur[-1].isdigit():
-                cur.pop()
-            skip = True
         elif cur or t not in SHELL_KEYWORDS:  # { mise trust; } や do cp … の予約語は文頭から外す
             cur.append(t)
     return [s for s in out + [cur] if s]
@@ -152,8 +169,14 @@ def resolve(base: str | None, p: str, env: dict[str, str | None]) -> str | None:
 
 def git_ops(cmd: str, cwd: str | None) -> list[tuple[str, str | None]]:
     """コマンド中の git commit / push / switch / checkout <branch> と、その行き先 (引けなければ None)。"""
-    ops, env = [], {}
+    ops, env, stack = [], {}, []
     for words in segments(cmd):
+        if words == ["("]:  # サブシェルの cd や代入は外に漏れない
+            stack.append((cwd, dict(env)))
+            continue
+        if words == [")"]:
+            cwd, env = stack.pop() if stack else (cwd, env)
+            continue
         words = words[1:] if words[0] == "export" else words
         assigns = []
         while words and re.fullmatch(r"[A-Za-z_]\w*=.*", words[0]):
@@ -532,6 +555,10 @@ def self_check() -> None:
     assert git_ops("if true; then git -C /a commit -m x; fi", "/w") == [("commit", "/a")]
     assert git_ops("b=${p#* }; git -C /a commit -m x # git push", "/w") == [("commit", "/a")]
     assert git_ops("printf '%s' 'PR の #1 対応' > m; git -C /a commit -F m", "/w") == [("commit", "/a")]
+    assert git_ops("git status # check\ngit commit -m x", "/w") == [("commit", "/w")]
+    assert git_ops("(cd /a && git status); git commit -m x", "/w") == [("commit", "/w")]
+    assert git_ops("x=$(cd /a && pwd); git commit", "/w") == [("commit", "/w")]
+    assert git_ops("git -C $(pwd) commit -m x && git -C /a push", "/w") == [("commit", None), ("push", "/a")]
     for out, want in [("ls: vendor/autoload.php: No such file or directory", "vendor/autoload.php が無い"),
                       ("PHP Warning:  require(/a/vendor/autoload.php): Failed to open stream: No such file",
                        "vendor/autoload.php が無い"),
