@@ -110,7 +110,8 @@ printf '#!/usr/bin/env bash\ncase " $* " in *" -d cwd "*) [ ! -f "$FAKE/lsof-cwd
 # (「<パス> <作成時刻>」の 1 列の行は、-f %B の答えとしてその 1 つだけを返す)。
 cat >"$base/bin/ps" <<'EOF'
 #!/usr/bin/env bash
-echo "$*" >>"$FAKE/ps-calls"; [ ! -f "$FAKE/ps-fail" ] || exit 1; cat "$FAKE/ps-out"
+echo "$*" >>"$FAKE/ps-calls"; [ ! -f "$FAKE/ps-fail" ] || exit 1
+case "$*" in *args=*) cat "$FAKE/ps-args" 2>/dev/null ;; *) cat "$FAKE/ps-out" ;; esac
 EOF
 cat >"$base/bin/stat" <<'EOF'
 #!/usr/bin/env bash
@@ -1660,14 +1661,14 @@ check "理由がログに出る" logged "keep  $WT (削除直前に、cwd がこ
 SID=0a1b2c3d-0000-4000-8000-000000000001
 OTHER='"0a1b2c3d-0000-4000-8000-000000000002"'
 OLD=202601010000
-scratch_case() { # scratch_case <ケース名>: 基準の worktree を作り、パスを WT に
+scratch_case() { # scratch_case <ケース名> [<scratchpad の親 ($T/tmp から)>]: 基準の worktree を作り、パスを WT に
     setup "$1"
     git init -q --bare -b main "$T/o2.git"
     git clone -q "$T/o2.git" "$T/r2" 2>/dev/null
     git -C "$T/r2" commit -q --allow-empty -m init
     git -C "$T/r2" push -q origin main
     git -C "$T/r2" remote set-head origin main
-    WT="$T/tmp/proj/$SID/scratchpad/wt/s1"
+    WT="$T/tmp/${2:-proj/$SID}/scratchpad/wt/s1"
     mkdir -p "${WT%/*}"
     git -C "$T/r2" worktree add -q -b feat-s "$WT" origin/main
     echo s >"$WT/f.txt"
@@ -1752,6 +1753,58 @@ scratch_case scratch-ps-fails # ps-fail は偽の orca worktree ps も落とす�
 rm "$T/ps-out"
 scratch_gc
 scratch_kept "持ち主のセッション"
+
+# 今の形の scratchpad (s/<番号>/scratchpad)。番号は sha256(sessionId) の先頭 8 バイト (big-endian) を 10^12 で割った余りの 12 桁
+# (下の値は Python の hashlib で出した)。
+SID_KEY=693341847950
+OTHER_KEY=562566988264
+scratch_case scratch-key-alive "s/$SID_KEY"
+claude_proc 700 claude "\"$SID\""
+scratch_gc
+scratch_kept "持ち主のセッション $SID_KEY"
+
+scratch_case scratch-key-former "s/$SID_KEY" # /clear 前の sessionId (formerNames) の scratchpad も、同じプロセスのものとして残す
+printf '  700     1 ttys001  claude\n' >>"$T/ps-out"
+mkdir -p "$CLAUDE_CONFIG_DIR/sessions"
+printf '{"pid": 700, "sessionId": %s, "formerNames": [{"name": "x", "sessionId": "%s"}]}\n' "$OTHER" "$SID" >"$CLAUDE_CONFIG_DIR/sessions/700.json"
+mkdir -p "$T/tmp/s/$OTHER_KEY"
+scratch_gc
+scratch_kept "持ち主のセッション $SID_KEY"
+
+scratch_case scratch-key-dead "s/$SID_KEY" # 動いている claude の番号のフォルダが並びに在れば、出し方は合っている
+claude_proc 700 claude "$OTHER"
+mkdir -p "$T/tmp/s/$OTHER_KEY"
+scratch_gc
+check "消える" gone "$WT"
+
+scratch_case scratch-key-unknown "s/$SID_KEY" # 動いている claude の番号のフォルダが 1 つも無い: 出し方が変わったとみなして残す
+claude_proc 700 claude "$OTHER"
+scratch_gc
+scratch_kept "持ち主のセッション $SID_KEY"
+
+scratch_case scratch-key-no-claude "s/$SID_KEY" # claude が 1 本も居なければ持ち主も居ない
+scratch_gc
+check "消える" gone "$WT"
+
+for v in 12345678901 name_1; do # UUID でも 12 桁の数字でもない名前は、持ち主が分からないので残す
+    scratch_case "scratch-name-$v" "s/$v"
+    scratch_gc
+    scratch_kept "パスから持ち主のセッションを読めない"
+done
+
+# 記録を持たない常駐の claude daemon は数えない。引数が daemon でなければ、記録を読めない claude として全部残す。
+for v in daemon other; do
+    scratch_case "scratch-claude-$v"
+    claude_proc 700 claude "$OTHER"
+    claude_proc 701 claude
+    printf '  701 /Users/u/.local/bin/claude %s run --origin transient\n' "$v" >"$T/ps-args"
+    scratch_gc
+    if [ "$v" = daemon ]; then
+        check "消える" gone "$WT"
+    else
+        scratch_kept "持ち主のセッション"
+    fi
+done
 
 scratch_case scratch-ps-empty
 : >"$T/ps-out"

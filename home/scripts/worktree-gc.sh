@@ -749,19 +749,38 @@ fi
 # エージェントは別のリポへのコミットを <scratchpad>/wt/<名前> の worktree で行い、途中で止まったセッションの分が残る。
 # どのリポのものでも、持ち主のセッションが居なくなり、自分の PR が閉じてから MIN_AGE_HOURS たったものを、その worktree の本体から消す。
 
+# sessionId から、今の形の scratchpad (/private/tmp/claude-<uid>/s/<番号>/scratchpad) の番号を出す。
+# 番号は sha256(sessionId) の先頭 8 バイトを big-endian の整数とし、10^12 で割った余りを 12 桁にゼロ詰めしたもの。
+# 公開されていないので、動いているセッションの記録と実物のフォルダを照らして確かめた (2.1.353)。
+# bash の整数 (符号付き 64 bit) に収めるため、32 bit ずつ 16 bit ずらしながら余りを取る。
+scratch_key() {
+    local h hi lo m=1000000000000
+    h=$(printf '%s' "$1" | shasum -a 256 2>/dev/null) && [[ $h =~ ^[0-9a-f]{16} ]] || return 1
+    hi=$((16#${h:0:8})) lo=$((16#${h:8:8}))
+    printf '%012d' $((((hi * 65536 % m) * 65536 % m + lo) % m))
+}
 # 動いている claude (ps のコマンド名から先頭の - とディレクトリを落として claude) の記録
-# ${CLAUDE_CONFIG_DIR:-$HOME/.claude}/sessions/<pid>.json から、文字列の sessionId を owners (改行区切り) に置く。
-# 記録の形は公開されていないので、ps が失敗した・空だった回と、記録を読めない claude が 1 本でも居る回は 1 を返す
+# ${CLAUDE_CONFIG_DIR:-$HOME/.claude}/sessions/<pid>.json から、文字列の sessionId と /clear 前の formerNames[].sessionId を、
+# それぞれの scratch_key の番号と一緒に owners (改行区切り) に置く (/clear 前の scratchpad も同じプロセスのものとして残す)。
+# 記録の形は公開されていないので、ps が失敗した・空だった回と、記録を読めない claude (daemon を除く) が 1 本でも居る回は 1 を返す
 # (呼び側は全部「生きている」として残す)。if や || の中で呼ぶ。
 scratch_owners() {
-    local out pid sid n=0 m=0
+    local out args pid sids sid key n=0 m=0
     owners=""
     out=$(ps -axo pid=,ppid=,tty=,comm= 2>/dev/null) && [ -n "$out" ] || { log "WARN: ps でプロセスの一覧を取れない。scratchpad の worktree は全部残す"; return 1; }
+    # 記録の無い claude が daemon かは引数で見る (取れなければ daemon と見なさず、全部残す側に倒れる)。
+    args=$(ps -axo pid=,args= 2>/dev/null) || args=""
     while IFS= read -r pid; do
         [ -n "$pid" ] || continue
         n=$((n + 1))
-        if sid=$(jq -er '.sessionId | strings | select(. != "")' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/sessions/$pid.json" 2>/dev/null); then
-            owners+="$sid"$'\n'
+        if sids=$(jq -er 'select(.sessionId | strings | . != "") | .sessionId, ((.formerNames | arrays)[]?.sessionId? | strings | select(. != ""))' \
+            "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/sessions/$pid.json" 2>/dev/null); then
+            while IFS= read -r sid; do
+                key=$(scratch_key "$sid") || { m=$((m + 1)); break; }
+                owners+="$sid"$'\n'"$key"$'\n'
+            done <<<"$sids"
+        elif awk -v p="$pid" '$1 == p && $2 ~ /(^|\/)claude$/ && $3 == "daemon" { f = 1 } END { exit !f }' <<<"$args"; then
+            n=$((n - 1)) # 常駐の claude daemon は記録も scratchpad も持たない
         else
             m=$((m + 1))
         fi
@@ -771,13 +790,27 @@ scratch_owners() {
     log "claude $n 本のうち $m 本の記録を読めない。scratchpad の worktree は全部残す"
     return 1
 }
-# パスの scratchpad の 1 つ上の名前 (持ち主のセッション ID) を出す。パスに /scratchpad/ が無い、名前が英数字と - _ 以外を含むなら 1。
+# パスの scratchpad の 1 つ上の名前を出す。旧い形 (<cwd>/<sessionId>/scratchpad) の UUID か、
+# 今の形 (s/<番号>/scratchpad) の 12 桁の数字だけを受け、それ以外の形・/scratchpad/ が無いパスは 1 (持ち主が分からない)。
 scratch_sid() {
     local p=${1%/scratchpad/*}
     [ "$p" != "$1" ] || return 1
     p=${p##*/}
-    case "$p" in '' | *[!A-Za-z0-9_-]*) return 1 ;; esac
+    [[ $p =~ ^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9]{12})$ ]] || return 1
     printf '%s' "$p"
+}
+# scratch_owners の後に呼ぶ。<worktree> の持ち主 <sid> が owners に居る、または判定できないなら 0 (残す)。
+# 番号の出し方が Claude Code の更新で変わると、全部の番号が外れて持ち主が居なく見える。動いている claude の番号のフォルダが
+# 番号のフォルダの並び (s/) に 1 つも無ければ、出し方が変わったとみなして残す (claude が 1 本も居なければ持ち主も居ない)。
+scratch_alive() { # scratch_alive <worktree> <sid>
+    local base keys k
+    grep -qxF -- "$2" <<<"$owners" && return 0
+    [[ $2 =~ ^[0-9]{12}$ ]] || return 1
+    base=${1%/scratchpad/*}
+    base=${base%/*}
+    keys=$(grep -E '^[0-9]{12}$' <<<"$owners") || return 1
+    while IFS= read -r k; do [ -d "$base/$k" ] && return 1; done <<<"$keys"
+    return 0
 }
 # <本体> の一覧に <worktree> が在り、lock されていなければ 0。一覧を取れない・見つからないときは 1 (lock か分からない)。
 wt_unlocked() { # wt_unlocked <本体> <worktree>
@@ -852,7 +885,7 @@ elif [ "$scratch_mode" != off ]; then
             log "keep  $wt (パスから持ち主のセッションを読めない)"
             continue
         fi
-        if [ "$owners_ok" = 0 ] || grep -qxF -- "$sid" <<<"$owners"; then
+        if [ "$owners_ok" = 0 ] || scratch_alive "$wt" "$sid"; then
             log "keep  $wt (持ち主のセッション $sid が動いている、または分からない)"
             continue
         fi
@@ -932,7 +965,7 @@ for wt in ${removable[@]+"${removable[@]}"}; do
     # 無視されるファイルも取り直す (上の is_dirty は見ず、git worktree remove は無視されるファイルごと消す)。
     if [ "${why#scratch_worktrees: }" != "$why" ]; then
         sid=$(scratch_sid "$wt") || sid=""
-        if [ -z "$sid" ] || ! wt_unlocked "$main" "$wt" || ! scratch_owners || grep -qxF -- "$sid" <<<"$owners"; then
+        if [ -z "$sid" ] || ! wt_unlocked "$main" "$wt" || ! scratch_owners || scratch_alive "$wt" "$sid"; then
             log "keep  $wt (削除直前に、lock または持ち主のセッションを検出、または取れない)"
             continue
         fi
