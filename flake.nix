@@ -105,6 +105,10 @@
           pkgs = nixpkgs.legacyPackages.${system};
           src = self.outPath;
         };
+        mise-trust = import ./tests/mise-trust.nix {
+          pkgs = nixpkgs.legacyPackages.${system};
+          mise = pkgsUnstable.mise;
+        };
       };
     };
 }

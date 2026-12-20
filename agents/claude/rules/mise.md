@@ -3,8 +3,7 @@
 - Bash ツールの PATH は SessionStart hook（`hooks/mise-shims-first.sh`）で mise の installs よりシムが前になり、コマンドごとにカレントの `mise.toml` で版が決まる（無ければグローバル版）。`which <tool>` はシムを指すので、実体は `mise which <tool>` で見る。
 - `command -v <tool>` が `installs/` を指すなら hook が入っていない（`~/.claude` への配置は手作業）。`~/.local/share/mise/shims/<tool>` を明示するか、PATH の先頭に shims を足す。
 - 起動したシェルが installs より前に置いた bin（`nix develop` / `devenv`）はそのまま優先される。
-- 新しい worktree では先に `mise trust`。
-- scratch で版を試すなら `[tools]` の `mise.toml` を置いて `mise trust` する。
+- scratch で版を試すなら `[tools]` の `mise.toml` を置く。
 - 実行前に `<tool> --version`、実行後は出力で版を確かめる。
 - 移動先の `[env]` はシム経由で起動したプロセスにしか入らない。起動ディレクトリの `[env]` は Claude が受け継いでいて、`cd` した後もシムを通らないコマンド（`printenv` など）に残る。
 
