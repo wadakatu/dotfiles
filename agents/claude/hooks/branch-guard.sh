@@ -37,26 +37,33 @@ else
   codex=false
 fi
 
-# Bodies of heredocs that only feed text to cat/tee (`cat > f <<'EOF'`,
+# Bodies of quoted heredocs that only feed text to cat/tee (`cat > f <<'EOF'`,
 # `-m "$(cat <<'EOF' ...)"`) are data, not commands: drop them so a file or a
-# message that mentions `git commit` is not read as one. Keep them when
-# anything in the command could run that text (a shell, eval, an interpreter,
-# chmod for a script written and then run).
+# message that mentions `git commit` is not read as one. Kept: unquoted
+# delimiters (the shell runs `$(...)` in the body), a body whose terminator
+# never comes, and any command that could run the text (a shell, eval, an
+# interpreter, chmod for a script written and then run).
 stripped=$(printf '%s\n' "$cmd" | awk -v sq="'" '
-  end != "" { t = $0; if (tabs) sub(/^\t+/, "", t); if (t == end) end = ""; next }
+  end != "" {
+    buf = buf $0 "\n"
+    t = $0; if (tabs) sub(/^\t+/, "", t)
+    if (t == end) { end = ""; buf = "" }
+    next
+  }
   { print }
   index($0, "<<") && !index($0, "<<<") {
     s = $0
     if (gsub(/<</, "", s) != 1) next
-    if (!match($0, "(^|[^[:alnum:]_./-])(cat|tee)([[:space:]][^;&|<()`$]*)?<<-?[[:space:]]*[\"" sq "]?[A-Za-z_][A-Za-z0-9_]*")) next
+    if (!match($0, "(^|[^[:alnum:]_./-])(cat|tee)([[:space:]][^;&|<()`$]*)?<<-?[[:space:]]*(\"[^\"]+\"|" sq "[^" sq "]+" sq ")")) next
     d = substr($0, RSTART, RLENGTH)
     sub(/.*<</, "", d)
     tabs = substr(d, 1, 1) == "-"
-    sub("^-?[[:space:]]*[\"" sq "]?", "", d)
-    end = d
-  }')
+    sub(/^-?[[:space:]]*/, "", d)
+    end = substr(d, 2, length(d) - 2)
+  }
+  END { printf "%s", buf }')
 printf '%s' "$stripped" \
-  | grep -Eq '(^|[^[:alnum:]_./-])(sh|bash|zsh|dash|ksh|fish|eval|source|exec|xargs|chmod|python[0-9.]*|perl|ruby|node|osascript)([^[:alnum:]_./-]|$)|(^|[;&|(`[:space:]])\.[[:space:]]' \
+  | grep -Eq '(^|[^[:alnum:]_.-])(sh|bash|zsh|dash|ksh|fish|eval|source|exec|xargs|chmod|python[0-9.]*|perl|ruby|node|osascript)([^[:alnum:]_./-]|$)|(^|[;&|(`[:space:]])\.[[:space:]]' \
   || cmd=$stripped
 
 # Match on the command with git's global options removed, so that
@@ -130,8 +137,8 @@ fi
 
 # Per-repo opt-out for repos that deliberately ship straight to main
 # (e.g. a solo, experimental tool): `git config branchguard.allowProtected true`.
-# Lives in the repo's own .git/config, so its worktrees share it.
-[ "$(git -C "$dir" config --bool branchguard.allowProtected 2>/dev/null)" = true ] && exit 0
+# Lives in the repo's own .git/config, so its worktrees share it. Checked per
+# git call below and for $dir after that.
 
 # Main checkouts of other repositories: list the git calls the shell would
 # actually run (quoted text and comments are not calls), with the directory
@@ -177,7 +184,7 @@ calls=$(printf '%s\n' "$cmd" | awk -v sq="'" -v base="$cwd0" -v home="$HOME" '
     kind = A[i]; ref = ""
     if (kind == "checkout") {
       for (j = i + 1; j < n; j++) {
-        if (A[j] == "--") return
+        if (A[j] == "--") { if (j + 1 < n) return; break }
         if (A[j] ~ /^(-|-b|-B|--orphan|--detach)$/) { kind = "switch"; break }
         if (ref == "" && A[j] !~ /^-/) ref = A[j]
       }
@@ -240,6 +247,7 @@ case $norm in
   *"git commit"*|*"git push"*) ;;
   *) exit 0 ;;
 esac
+[ "$(git -C "$dir" config --bool branchguard.allowProtected 2>/dev/null)" = true ] && exit 0
 
 # Detached HEAD (or not a repo) has no branch to protect, but an explicit push
 # to a protected ref must still be checked below, so don't exit early.

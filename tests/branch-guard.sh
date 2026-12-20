@@ -126,7 +126,7 @@ check 0 "$feat" "gh issue create --body \"\$(cat <<'EOF'
 run git -C $oth switch topic
 EOF
 )\""
-check 0 "$main" "cat <<-EOF | tee $tmp/n.md
+check 0 "$main" "cat <<-'EOF' | tee $tmp/n.md
 	git commit -m x
 	EOF"
 # 本文を実行しうる形は従来どおり本文も見る
@@ -147,6 +147,23 @@ check 2 "$feat" "git -C $oth commit -m \"\$(cat <<'EOF'
 msg
 EOF
 )\""
+# Codex の指摘から: 展開される本文・終端の無い heredoc・絶対パスのシェル・-- だけの checkout・免除リポとの混在
+check 2 "$main" 'cat <<EOF
+$(git commit -m x)
+EOF'
+check 2 "$main" "cat <<'END-DOC'
+text
+END-DOC
+git commit -m x"
+check 2 "$main" "cat <<'EOF'
+text
+git commit -m x"
+check 2 "$feat" "cat <<'EOF' | /bin/sh
+git -C $oth commit -m x
+EOF"
+check 2 "$feat" "git -C $oth checkout topic --"
+check 2 "$feat" "git -C $tmp/allowed status
+git -C $oth commit -m x"
 msg=$(jq -nc --arg c "git -C $oth commit -m x" --arg d "$feat" '{tool_input: {command: $c}, cwd: $d}' \
   | CLAUDE_PROJECT_DIR=$feat sh "$hook" 2>&1 >/dev/null)
 case $msg in
