@@ -26,6 +26,32 @@ else
   payload_cwd=""
 fi
 
+# A vendor symlinked to another checkout runs that checkout's code: PHP's
+# __DIR__ resolves the real path, so tests pass without testing this tree.
+# Block `ln -s` whose operands name a `vendor` (the link or its source).
+if printf '%s\n' "$cmd" | awk '
+  {
+    n = split($0, part, /[;&|()`]/)
+    for (p = 1; p <= n; p++) {
+      m = split(part[p], a, /[[:space:]]+/); i = 1
+      while (i <= m && (a[i] == "" || a[i] ~ /^[A-Za-z_][A-Za-z0-9_]*=/ || a[i] ~ /^(command|exec|env|sudo)$/)) i++
+      if (a[i] !~ /(^|\/)ln$/) continue
+      sym = 0; hit = 0
+      for (i++; i <= m; i++) {
+        w = a[i]; gsub(/["\047]/, "", w)
+        if (w ~ /^--symbolic$/ || w ~ /^-[A-Za-z]*s/) sym = 1
+        else if (w !~ /^-/) { sub(/\/+$/, "", w); if (w ~ /(^|\/)vendor$/) hit = 1 }
+      }
+      if (sym && hit) found = 1
+    }
+  }
+  END { exit !found }'; then
+  echo "branch-guard: do not symlink vendor to another checkout." >&2
+  echo "PHP resolves __DIR__ to the real path, so the other checkout's code is loaded and tests pass without testing this one." >&2
+  echo "Same commit: copy it (cp -a <main checkout>/vendor vendor). Different commit: run composer install in this worktree." >&2
+  exit 2
+fi
+
 # Match on the command with git's global options removed, so that
 # `git -C repo push`, `git -c k=v commit` and `git --no-pager push` are
 # checked like `git push` / `git commit`.
