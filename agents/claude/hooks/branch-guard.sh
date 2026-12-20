@@ -31,14 +31,14 @@ fi
 # Block `ln -s` whose operands name a `vendor` (the link or its source).
 if printf '%s\n' "$cmd" | awk '
   {
-    n = split($0, part, /[;&|()`]/)
+    n = split($0, part, /[;&|]/)
     for (p = 1; p <= n; p++) {
       m = split(part[p], a, /[[:space:]]+/); i = 1
-      while (i <= m && (a[i] == "" || a[i] ~ /^[A-Za-z_][A-Za-z0-9_]*=/ || a[i] ~ /^(command|exec|env|sudo)$/)) i++
-      if (a[i] !~ /(^|\/)ln$/) continue
+      while (i <= m && (a[i] ~ /^[({`]*$/ || a[i] ~ /^[A-Za-z_][A-Za-z0-9_]*=/ || a[i] ~ /^(command|exec|env|sudo|then|do|else|if|while|until|!)$/)) i++
+      if (a[i] !~ /^[($`({]*([^[:space:]]*\/)?ln$/) continue
       sym = 0; hit = 0
       for (i++; i <= m; i++) {
-        w = a[i]; gsub(/["\047]/, "", w)
+        w = a[i]; gsub(/["\047()`]/, "", w)
         if (w ~ /^--symbolic$/ || w ~ /^-[A-Za-z]*s/) sym = 1
         else if (w !~ /^-/) { sub(/\/+$/, "", w); if (w ~ /(^|\/)vendor$/) hit = 1 }
       }
