@@ -14,10 +14,13 @@ from __future__ import annotations
 import argparse
 import collections
 import datetime
+import functools
 import glob
 import json
 import os
 import re
+import shlex
+import tempfile
 
 ROOT = os.path.expanduser("~/.claude/projects")
 JA = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uff66-\uff9f]")  # かな・漢字・半角カナ
@@ -32,6 +35,21 @@ BASH_SIGS = [
     ("No such file or directory", re.compile(r"[Nn]o such file or directory")),
 ]
 CTX_BUCKETS = ("<100k", "100-200k", "200-300k", "300-400k", ">=400k")
+# heredoc の本文は文書やスクリプトの中身で、実行されるコマンドではない
+HEREDOC = re.compile(r"<<-?[ \t]*(['\"]?)(\w+)\1[^\n]*\n.*?\n[ \t]*\2[ \t]*(?=\n|$)", re.S)
+SEPARATORS = ";&|()\n"
+SHELL_KEYWORDS = {"{", "}", "!", "if", "then", "else", "elif", "while", "until", "do", "time"}
+PREP_FAILURES = [
+    ("vendor/autoload.php が無い", re.compile(r"vendor/autoload\.php\S*:? No such file"
+                                          r"|vendor/autoload\.php[^\n]*[Ff]ailed to open stream"
+                                          r"|[Ff]ailed opening required[^\n]*vendor/autoload\.php")),
+    ("mise の未 trust", re.compile(r"^mise (?:ERROR|WARN)\b[^\n]*not trusted", re.M)),
+    ("already checked out", re.compile(r"^fatal: [^\n]*is already (?:checked out|used by worktree) at", re.M)),
+]
+GIT_OPS = ("commit", "switch", "checkout")
+# エージェントが使い捨ての clone を置く場所。ここの主 checkout は人が作業する checkout ではない
+SCRATCH_ROOTS = tuple(os.path.realpath(p) + "/" for p in (
+    "/tmp", "/private/tmp", tempfile.gettempdir(), os.path.expanduser("~/.claude")))
 JST = datetime.timezone(datetime.timedelta(hours=9))
 
 
@@ -92,6 +110,144 @@ def bash_sig(result: str) -> str:
     return "その他"
 
 
+def segments(cmd: str) -> list[list[str]]:
+    """Bash のコマンドを、区切り (; & | ( ) 改行) ごとの単語の列に分ける。リダイレクトとその行き先は落とす。"""
+    cmd = HEREDOC.sub(lambda m: m.group(0).split("\n", 1)[0], cmd.replace("\\\n", " "))
+    # shlex は語の途中の # (${p#* }) もコメントにするので、空白の後でない # は退避して戻す
+    cmd = re.sub(r"(?<=\S)#", "\0", cmd)
+    lex = shlex.shlex(cmd, posix=True, punctuation_chars=SEPARATORS + "<>")
+    lex.whitespace, lex.whitespace_split = " \t\r", True
+    try:
+        tokens = [t.replace("\0", "#") for t in lex]
+    except ValueError:  # 閉じていない引用符。区切りだけで粗く分ける
+        tokens = re.sub(r"[;&|()\n]+", " ; ", cmd).split()
+    out, cur, skip = [], [], False
+    for t in tokens:
+        if skip:
+            skip = False
+        elif t and not t.strip(SEPARATORS):
+            out.append(cur)
+            cur = []
+        elif t and not t.strip(SEPARATORS + "<>"):  # 2>&1 は 2 / >& / 1 に割れる
+            if cur and cur[-1].isdigit():
+                cur.pop()
+            skip = True
+        elif cur or t not in SHELL_KEYWORDS:  # { mise trust; } や do cp … の予約語は文頭から外す
+            cur.append(t)
+    return [s for s in out + [cur] if s]
+
+
+def expand(p: str, env: dict[str, str | None]) -> str | None:
+    # 同じコマンドで代入した変数 (W=/abs; git -C ${W}) だけを展開する。それ以外の変数や置換は引けない
+    p = re.sub(r"\$\{(\w+)\}|\$(\w+)", lambda m: env.get(m.group(1) or m.group(2)) or "$", p)
+    return None if "$" in p or "`" in p else p
+
+
+def resolve(base: str | None, p: str, env: dict[str, str | None]) -> str | None:
+    p = expand(p, env)
+    if base is None or p is None or p == "-":
+        return None
+    return os.path.normpath(os.path.join(base, os.path.expanduser(p)))
+
+
+def git_ops(cmd: str, cwd: str | None) -> list[tuple[str, str | None]]:
+    """コマンド中の git commit / push / switch / checkout <branch> と、その行き先 (引けなければ None)。"""
+    ops, env = [], {}
+    for words in segments(cmd):
+        words = words[1:] if words[0] == "export" else words
+        assigns = []
+        while words and re.fullmatch(r"[A-Za-z_]\w*=.*", words[0]):
+            assigns.append(words.pop(0).split("=", 1))
+        if not words:  # 代入だけの文。コマンドの前に付けた代入はそのコマンドにしか効かないので覚えない
+            env.update((k, expand(v, env)) for k, v in assigns)
+            continue
+        if words[0] in ("cd", "pushd"):
+            cwd = resolve(cwd, words[1] if len(words) > 1 else "~", env)
+            continue
+        if os.path.basename(words[0]) != "git":
+            continue
+        d, i = cwd, 1
+        while i < len(words) and words[i].startswith("-"):
+            w = words[i]
+            if w in ("-C", "-c", "--git-dir", "--work-tree", "--namespace"):
+                d = resolve(d, words[i + 1], env) if w == "-C" and i + 1 < len(words) else d
+                d = None if w in ("--git-dir", "--work-tree") else d
+                i += 2
+            else:
+                d = None if w.startswith(("--git-dir=", "--work-tree=")) else d
+                i += 1
+        if i >= len(words):
+            continue
+        sub, args = words[i], words[i + 1:]
+        if sub == "checkout":
+            pos = [a for a in args if not a.startswith("-")]
+            if "--" in args or not ({"-b", "-B"} & set(args) or (len(pos) == 1 and pos[0] != ".")):
+                continue
+        elif sub not in ("commit", "switch", "push"):
+            continue
+        ops.append((sub, d))
+    return ops
+
+
+@functools.lru_cache(maxsize=None)
+def repo_of(d: str) -> tuple[str, bool] | None:
+    """d を含む checkout の (共有の .git, linked か)。リポの外なら None。git を起動せず .git を読む。"""
+    p = d
+    while True:
+        g = os.path.join(p, ".git")
+        if os.path.isdir(g):
+            return os.path.realpath(g), False
+        if os.path.isfile(g):
+            with open(g, errors="replace") as f:
+                m = re.match(r"gitdir:\s*(.+)", f.read().strip())
+            gd = os.path.normpath(os.path.join(p, m.group(1))) if m else g
+            # <共有の .git>/worktrees/<name>
+            common = os.path.dirname(os.path.dirname(gd)) if os.path.basename(os.path.dirname(gd)) == "worktrees" else gd
+            return os.path.realpath(common), True
+        parent = os.path.dirname(p)
+        if parent == p:
+            return None
+        p = parent
+
+
+def checkout_kind(d: str | None, root: str | None, scratch: tuple[str, ...] = SCRATCH_ROOTS) -> str:
+    """git の行き先 d を、セッションの根 root のリポと比べて分ける。判定は今のファイルシステムで行う。"""
+    if d is None:
+        return "分類不能 (変数など)"
+    if root and not os.path.isdir(root) and os.path.commonpath([d, root]) == root:
+        return "セッションと同じリポ"  # 消えた worktree で起動し、その中で作業した
+    # 消えた worktree は親をたどると外側のリポに当たるので、今あるパスだけを判定する。
+    # 消した worktree はディレクトリだけ残ることがあるので、リポでないパスも同じ扱いにする
+    target = repo_of(os.path.realpath(d)) if os.path.isdir(d) else None
+    if target is None or not (root and os.path.isdir(root)):
+        return "分類不能 (今はリポでないパス)"
+    mine = repo_of(os.path.realpath(root))
+    if mine and mine[0] == target[0]:
+        return "セッションと同じリポ"
+    if not target[1] and os.path.realpath(d).startswith(scratch):
+        return "一時領域の clone"
+    if mine is None:  # ~/www などリポの外で起動し、cd した先で作業するセッション
+        return "根がリポの外の linked worktree" if target[1] else "根がリポの外の主 checkout"
+    return "よその linked worktree" if target[1] else "よその主 checkout"
+
+
+def prep_steps(cmd: str) -> set[str]:
+    found = set()
+    for w in segments(cmd):
+        if w[0] == "cp" and any(re.fullmatch(r"-[a-zA-Z]*a[a-zA-Z]*", x) for x in w) and any(
+                os.path.basename(x.rstrip("/")) == "vendor" for x in w[1:]):
+            found.add("cp -a …/vendor")
+        if w[:2] == ["mise", "trust"]:
+            found.add("mise trust")
+        if "--ignore-scripts" in w:
+            found.add("--ignore-scripts")
+    return found
+
+
+def prep_failure(output: str) -> str | None:
+    return next((name for name, rx in PREP_FAILURES if rx.search(output)), None)
+
+
 def ts(e: dict) -> float | None:
     try:
         return datetime.datetime.fromisoformat(e["timestamp"].replace("Z", "+00:00")).timestamp()
@@ -130,6 +286,7 @@ class Report:
         c, s = self.c, self.sess[key]
         pending = {}
         usage = {}  # 同じリクエストが複数行に記録されるので、最後の行の usage を採る
+        root = None  # セッションの根。最初に記録された cwd
         for line in open(path, encoding="utf-8", errors="replace"):
             if line.startswith(('{"type":"api-request', '{"type":"file-history')):
                 continue
@@ -137,6 +294,7 @@ class Report:
                 e = json.loads(line)
             except ValueError:
                 continue
+            root = root or e.get("cwd")
             t = ts(e)
             msg = e.get("message") or {}
             content = msg.get("content")
@@ -178,19 +336,34 @@ class Report:
                             fp = str(inp.get("file_path") or "")
                             if "/memory/" in fp or ".claude-shared-memory/" in fp:
                                 c["memory_read"][os.path.basename(fp)] += 1
+                        elif name == "Bash":
+                            cmd = str(inp.get("command") or "")
+                            for op, d in git_ops(cmd, e.get("cwd")):
+                                if op in GIT_OPS:
+                                    c["git:" + op][checkout_kind(d, root)] += 1
+                            for step in prep_steps(cmd):
+                                c["prep"][step] += 1
             elif e.get("type") == "user" and isinstance(content, list) and any(
                     isinstance(x, dict) and x.get("type") == "tool_result" for x in content):
                 for x in content:
                     if not (isinstance(x, dict) and x.get("type") == "tool_result"):
                         continue
                     name, inp = pending.pop(x.get("tool_use_id"), ("?", {}))
+                    r = text_of(x.get("content"))
+                    failure = prep_failure(r) if name == "Bash" else None  # 失敗しても exit 0 のことがある
+                    if failure:
+                        c["prep_fail"][failure] += 1
                     if not x.get("is_error"):
                         continue
-                    r = text_of(x.get("content"))
                     denial = classify_denial(r, name, inp)
                     if denial:
                         c["denial"][denial[0]] += 1
                         c["denial:" + denial[0]][denial[1]] += 1
+                        if denial == ("hook", "branch-guard.sh"):
+                            c["branch_guard"]["拒否"] += 1
+                            # 実際に commit / push するコマンドが無いのに止めた (引用符や heredoc の中の文字列に当たった)
+                            ops = git_ops(str(inp.get("command") or ""), e.get("cwd"))
+                            c["branch_guard"]["うち誤拒否の目安"] += not any(op in ("commit", "push") for op, _ in ops)
                     elif name in ("Edit", "Write") and "has not been read" in r:
                         where = cwd_side(str(inp.get("file_path") or ""), e.get("cwd") or "")
                         c["not_read"][f"{name} {where} ({'sub' if sub else 'main'})"] += 1
@@ -241,6 +414,18 @@ class Report:
         for k, v in sorted(failures.items(), key=lambda kv: -kv[1]):
             print(f"  {n(v)} {k}")
         print(f"  {n(c['bash']['exit 1 (出力なし)'])} exit 1 (出力なし。失敗に数えない別枠)")
+
+        print("\n== worktree の準備とよその主 checkout (tool_use のコマンドと Bash の結果から)")
+        print("  git の行き先 (セッションの根のリポと比べる。行き先は今のファイルシステムで引く)")
+        for op in GIT_OPS:
+            label = "checkout <branch>" if op == "checkout" else op
+            print(f"    {label}: " + "、".join(f"{k} {v:,}" for k, v in c["git:" + op].most_common()))
+        for title, k, keys in (("手作業の準備 (呼び出し数)", "prep", ("cp -a …/vendor", "mise trust", "--ignore-scripts")),
+                               ("準備漏れの失敗 (Bash の結果数)", "prep_fail", [x[0] for x in PREP_FAILURES]),
+                               ("branch-guard", "branch_guard", ("拒否", "うち誤拒否の目安"))):
+            print(f"  {title}")
+            for name in keys:
+                print(f"    {n(c[k][name])} {name}")
 
         print("\n== compaction")
         for k in ("auto", "manual"):
@@ -298,6 +483,65 @@ def self_check() -> None:
     assert bash_sig("Exit code 1") == "exit 1 (出力なし)"
     assert bash_sig("Exit code 1\n(eval):1: no matches found: *.txt") == "no matches found"
     assert bash_sig("Exit code 1\nsome output") == "その他"
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = os.path.realpath(tmp)
+        app, other, wt = (os.path.join(tmp, x) for x in ("app", "other", "wt"))
+        os.makedirs(f"{app}/.git/worktrees/wt")
+        os.makedirs(f"{other}/.git/worktrees/x")
+        os.makedirs(f"{other}/sub")
+        os.makedirs(wt)
+        with open(f"{wt}/.git", "w") as f:
+            f.write(f"gitdir: {other}/.git/worktrees/x\n")
+        kind = functools.partial(checkout_kind, scratch=())  # tmp 自体が一時領域の下にある
+        assert checkout_kind(other, app, scratch=(tmp + "/",)) == "一時領域の clone"
+        assert checkout_kind(other, other, scratch=(tmp + "/",)) == "セッションと同じリポ"
+        assert checkout_kind(wt, app, scratch=(tmp + "/",)) == "よその linked worktree"
+        assert kind(other, app) == "よその主 checkout"
+        assert kind(f"{other}/sub", app) == "よその主 checkout"
+        assert kind(wt, app) == "よその linked worktree"
+        assert kind(wt, other) == "セッションと同じリポ"
+        assert kind(other, wt) == "セッションと同じリポ"
+        assert kind(tmp, app) == "分類不能 (今はリポでないパス)"
+        assert kind(f"{tmp}/gone/sub", f"{tmp}/gone") == "セッションと同じリポ"
+        assert kind(other, f"{tmp}/gone") == "分類不能 (今はリポでないパス)"
+        assert kind(other, tmp) == "根がリポの外の主 checkout"
+        assert kind(wt, tmp) == "根がリポの外の linked worktree"
+        assert kind(None, app) == "分類不能 (変数など)"
+        assert kind(f"{tmp}/gone", app) == "分類不能 (今はリポでないパス)"
+        assert [(op, kind(d, app)) for op, d in git_ops(f"git -C {other} commit -m x", app)] == [
+            ("commit", "よその主 checkout")]
+        assert [(op, kind(d, app)) for op, d in git_ops(f'cd {other} && git switch -c feat/x', app)] == [
+            ("switch", "よその主 checkout")]
+        assert [(op, kind(d, app)) for op, d in git_ops('git -C "${WT}" commit -m x', app)] == [
+            ("commit", "分類不能 (変数など)")]
+        assert [(op, kind(d, app)) for op, d in git_ops(
+            f'T={tmp}; export W="$T/wt"; FOO=$(pwd) git -C "${{W}}" commit -m x && cd $FOO && git commit', app)] == [
+            ("commit", "よその linked worktree"), ("commit", "分類不能 (変数など)")]
+        assert [(op, kind(d, app)) for op, d in git_ops("git -C ../wt checkout -b x", app)] == [
+            ("checkout", "よその linked worktree")]
+    assert git_ops("git checkout -- a.txt; git checkout .; git status", "/w") == []
+    assert git_ops("git checkout main 2>&1 | tail -1", "/w") == [("checkout", "/w")]
+    assert git_ops('git commit -m "a\nb; git push"\ngit push', "/w") == [("commit", "/w"), ("push", "/w")]
+    assert git_ops("cat > f.md <<'EOF'\ngit commit -m x\nEOF\necho done", "/w") == []
+    assert git_ops('echo "git commit" | grep commit', "/w") == []
+    assert prep_steps("cp -a /r/vendor ./vendor && mise trust && pnpm i --ignore-scripts") == {
+        "cp -a …/vendor", "mise trust", "--ignore-scripts"}
+    assert prep_steps("rg -n 'mise trust|--ignore-scripts|cp -a x/vendor' rules/") == set()
+    assert prep_steps("{ mise trust -q a.toml && x; }; for n in 1 2; do cp -ac vendor $W/vendor; done") == {
+        "mise trust", "cp -a …/vendor"}
+    assert git_ops("if true; then git -C /a commit -m x; fi", "/w") == [("commit", "/a")]
+    assert git_ops("b=${p#* }; git -C /a commit -m x # git push", "/w") == [("commit", "/a")]
+    assert git_ops("printf '%s' 'PR の #1 対応' > m; git -C /a commit -F m", "/w") == [("commit", "/a")]
+    for out, want in [("ls: vendor/autoload.php: No such file or directory", "vendor/autoload.php が無い"),
+                      ("PHP Warning:  require(/a/vendor/autoload.php): Failed to open stream: No such file",
+                       "vendor/autoload.php が無い"),
+                      ("Fatal error: Uncaught Error: Failed opening required '/a/vendor/autoload.php' (x)",
+                       "vendor/autoload.php が無い"),
+                      ("mise ERROR Config files in /a/mise.toml are not trusted.", "mise の未 trust"),
+                      ("fatal: 'feat/x' is already used by worktree at '/a'", "already checked out"),
+                      ("fatal: 'feat/x' is already checked out at '/a'", "already checked out"),
+                      ("12: - 準備漏れの失敗: `vendor/autoload.php` が無い、mise の未 trust", None)]:
+        assert prep_failure(out) == want, (out, prep_failure(out))
     print("self-check ok")
 
 
