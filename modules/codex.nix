@@ -23,4 +23,8 @@ assert builtins.isAttrs (builtins.fromTOML (builtins.readFile base));
       hooks = [{ type = "command"; command = "/bin/sh ${../agents/claude/hooks/branch-guard.sh}"; }];
     }];
   };
+
+  # コマンドの規則 (マージの禁止)。Codex は、規則のファイルが symlink だと黙って読み飛ばす (0.180.0 で確認。
+  # core/src/exec_policy.rs の collect_policy_files が is_file だけを拾う)。フォルダごと張れば、中身は普通のファイルになる。
+  environment.etc."codex/rules".source = "${../agents/codex/rules}";
 }

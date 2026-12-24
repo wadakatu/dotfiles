@@ -1,0 +1,10 @@
+# マージは人が決める。Claude Code は確認画面 (permissions の ask) を通すが、Codex では実行させない。
+# 規則ファイルに書けるのは allow / prompt / forbidden だけで、prompt に答えるのは approvals_reviewer (いまは auto_review) になる
+# (0.180.0 の execpolicy-rules/src/decision.rs)。必ず人に聞く prompt-user は、管理用の requirements.toml にだけ書ける。
+prefix_rule(
+    pattern = ["gh", "pr", "merge"],
+    decision = "forbidden",
+    justification = "Merging is the owner's decision. Report that the PR is ready; the owner merges it on GitHub or with /merge in Claude Code.",
+    match = ["gh pr merge 1 --merge"],
+    not_match = ["gh pr view 1"],
+)
