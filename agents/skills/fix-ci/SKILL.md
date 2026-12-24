@@ -9,6 +9,9 @@ description: 落ちている CI を調査し、根本原因を修正して green
 
 1. **失敗の特定**
     - `gh pr checks`（PR がない場合は `gh run list --branch <branch>`）で失敗ジョブを特定
+    - `gh pr checks` が `no checks reported` なら、緑でも待ち中でもなく、ワークフローが起動していない。GitHub の障害を疑う前に次の 2 つを見る。**Why:** 起動していないことに気づかないと、CI を通っていない PR を「マージできる」と報告してしまう
+        - base と conflict している（`gh pr view <N> --json mergeable,mergeStateStatus` が `CONFLICTING` / `DIRTY`）。`pull_request` のワークフローは起動しないので、`/sync-pr` の手順で解消する
+        - 積み重ねた PR の親がマージされ、GitHub が子のブランチを新しい base の上へ自動で載せ直した。この push ではワークフローが起動しない。`git fetch` して `git range-diff <旧 base>..<旧 tip> origin/<base>..origin/<branch>` で中身が同じことを確かめ、手元を `origin/<branch>` に合わせてから、`git commit --amend --no-edit --date=now` と `git push --force-with-lease=<branch>:<自動 push の SHA>` で起動させる
     - `gh run view <run-id> --log-failed` で失敗ログを取得する
     - ランが進行中だと `gh run view --log` / `--job <id> --log` はラン全体が終わるまで拒否される（`is still in progress`）。完了したジョブのログは `gh api --allow-escape-sequences repos/<owner>/<repo>/actions/jobs/<job-id>/logs > job.log` で先に取れる（`--allow-escape-sequences` が無いと出力を拒否する）。job id は `gh run view <run-id> --json jobs --jq '.jobs[] | {name, databaseId, conclusion}'` で引く
 
