@@ -289,7 +289,8 @@ mkdir -p "$(dirname "$STATE_FILE")" "$(dirname "$BOARD_FILE")" "$(dirname "$LAUN
 touch "$STATE_FILE" "$BOARD_FILE" "$LAUNCHES_FILE" "$ADOPTS_FILE"
 
 # ---- Orca の worktree: "<owner/repo>\t<branch>\t<path>\t<board status>" ----
-wt_json=$(orca worktree list --json 2>/dev/null) || {
+# orca の一覧 (worktree list・worktree ps・terminal list) は、--limit が無いと 200 件で切れる。
+wt_json=$(orca worktree list --limit 1000 --json 2>/dev/null) || {
     log "WARN: Orca の worktree の一覧を取れない。見送り"
     exit 0
 }
@@ -393,12 +394,12 @@ prs=$(jq -r --arg me "$me" '.data.search.nodes[] | select(.author.login == $me)
 # 端末の一覧は、再開待ちの記録があるときだけ要る。取れない・途中で切れているときは、この回は何も解除しない。
 terms_json=""
 if [ -s "$PENDING_FILE" ]; then
-    terms_json=$(orca terminal list --json 2>/dev/null) || terms_json=""
+    terms_json=$(orca terminal list --limit 1000 --json 2>/dev/null) || terms_json=""
     jq -e '(.result.terminals | type == "array") and (.result.truncated != true)' <<<"$terms_json" >/dev/null 2>&1 || terms_json=""
 fi
 # エージェントの状態が分からない回は、何も起動しない。
 # 以前は取れないと {} で続け、動いているエージェントの居る worktree にも起動していた。
-ps_json=$(orca worktree ps --json 2>/dev/null) || ps_json=""
+ps_json=$(orca worktree ps --limit 1000 --json 2>/dev/null) || ps_json=""
 if ! jq -e '(.result.worktrees | type == "array") and (.result.truncated != true)' <<<"$ps_json" >/dev/null 2>&1; then
     log "WARN: Orca のエージェントの状態を取れない (失敗か、一覧が途中で切れた)。見送り"
     exit 0

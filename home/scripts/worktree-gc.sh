@@ -219,7 +219,7 @@ is_dirty() {
 # 失敗を '{}' で埋めると全 worktree が「エージェント無し」に見えて、作業中のものが消える。
 orca_ps() {
     local out
-    out=$(orca worktree ps --json 2>/dev/null) || return 1
+    out=$(orca worktree ps --limit 1000 --json 2>/dev/null) || return 1 # --limit が無いと 200 件で切れる
     jq -e '.ok == true and .result.truncated == false' >/dev/null 2>&1 <<<"$out" || return 1
     printf '%s' "$out"
 }
@@ -739,7 +739,7 @@ if [ "$orca_state" = ok ]; then
         log "STALE $wt ($pr_why$(ignored_note "$wt"))"
         orca_removable+=("$wt")
         orca_why+=("$pr_why")
-    done < <(orca worktree list --json 2>/dev/null | jq -r --arg root "$ORCA_ROOT" '
+    done < <(orca worktree list --limit 1000 --json 2>/dev/null | jq -r --arg root "$ORCA_ROOT" '
         .result.worktrees[]?
         | select((.isMainWorktree | not) and (.path | startswith($root + "/")))
         | [.path, ((.branch // "") | sub("^refs/heads/"; ""))] | @tsv')

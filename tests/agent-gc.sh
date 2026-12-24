@@ -116,13 +116,19 @@ cat >"$base/bin/orca" <<'EOF'
 term=""
 for a in "$@"; do [ "${prev:-}" = --terminal ] && term=$a; prev=$a; done
 p=${term#h}
+# 本物の一覧は --limit が無いと 200 件で切れる。付け忘れた呼び出しには、切れた一覧を返す。
+case "$*" in
+    *--limit*) ;;
+    "worktree ps"* | "terminal list"*) echo '{"result": {"truncated": true, "worktrees": [], "terminals": []}}'; exit 0 ;;
+esac
 case "$1 $2" in
     "worktree ps")
         for d in "$FAKE"/procs/*; do
             [ -d "$d" ] && jq -n --arg p "p${d##*/}" --arg ws "$(cat "$d/ws" 2>/dev/null || echo in-review)" \
                 --arg q "$(cat "$d/prompt" 2>/dev/null)" --arg m "$(cat "$d/last" 2>/dev/null)" \
                 '{workspaceStatus: $ws, agents: [{paneKey: $p, state: "done", prompt: $q, lastAssistantMessage: $m}]}'
-        done | jq -s '{result: {truncated: false, worktrees: .}}' ;;
+        done | jq -s --argjson big "$([ -f "$FAKE/big" ] && echo true || echo false)" '
+            {result: {truncated: false, worktrees: (. + if $big then [{agents: [{paneKey: "big", lastAssistantMessage: ("x" * 1200000)}]}] else [] end)}}' ;;
     "terminal list")
         [ ! -f "$FAKE/on_list" ] || bash "$FAKE/on_list"
         for d in "$FAKE"/procs/*; do [ -d "$d" ] && jq -n --arg h "h${d##*/}" --arg a "$(cat "$d/comm")" '{handle: $h, agentIdentity: $a}'; done |
@@ -408,6 +414,13 @@ proc 101 claude /w/a "" SID-1
 child 300 101 node
 child 301 300 "npm exec sh"
 child 302 101 /opt/x/bin/zshrc-lint
+bash "$script" stop 101 >/dev/null 2>&1
+check "/exit を送る" sent 101
+
+# worktree 201 本で 0.8 MB あった。コマンドの引数で渡すと、macOS の上限 (1 MiB) を超えた所で全部の判定が消える。
+reset "stop-big-orca-list: Orca の一覧が 1 MiB を超えても判定できる"
+proc 101 claude /w/a "" SID-1
+touch "$FAKE/big"
 bash "$script" stop 101 >/dev/null 2>&1
 check "/exit を送る" sent 101
 

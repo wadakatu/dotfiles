@@ -121,7 +121,8 @@ collect() {
     now=$(date +%s)
     pressure=$(sysctl -n kern.memorystatus_vm_pressure_level 2>/dev/null || echo 0)
     orca_ok=false
-    if orca_json=$(orca worktree ps --json 2>/dev/null) &&
+    # orca の一覧 (worktree ps・terminal list) は、--limit が無いと 200 件で切れる。
+    if orca_json=$(orca worktree ps --limit 1000 --json 2>/dev/null) &&
         jq -e '.result.truncated == false and ((.result.hostScope.omittedHostIds // []) | length) == 0' <<<"$orca_json" >/dev/null 2>&1; then
         orca_ok=true
     else
@@ -191,11 +192,12 @@ collect() {
             path=$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p')
         fi
         key="$pid:${lstart// /_}:$ts"
-        jq -cn --argjson pid "$pid" --arg agent "$comm" --arg lstart "$lstart" --arg key "$key" \
+        # Orca の一覧は標準入力で渡す。1 MB 近くあり、引数で渡すと macOS の上限を超えて jq が起動しなくなる。
+        jq -c --argjson pid "$pid" --arg agent "$comm" --arg lstart "$lstart" --arg key "$key" \
             --argjson readable "$readable" --arg status "$status" --arg ts "$ts" --argjson now "$now" \
             --argjson pressure "$pressure" --arg path "$path" --arg term "$term" --arg wt "$wt" \
-            --arg pane "$pane" --argjson orca_ok "$orca_ok" --argjson o "$orca_json" --arg sid "$sid" --arg bg "$bg" '
-            ([$o.result.worktrees[]? as $w | $w.agents[]? | select($pane != "" and .paneKey == $pane)
+            --arg pane "$pane" --argjson orca_ok "$orca_ok" --arg sid "$sid" --arg bg "$bg" '
+            . as $o | ([$o.result.worktrees[]? as $w | $w.agents[]? | select($pane != "" and .paneKey == $pane)
               | {state, workspace_status: $w.workspaceStatus,
                  # pr-dispatch が起動した指示のまま、質問でない発言で終わったか。Orca の prompt は最後の指示を、改行を詰めて
                  # 先頭 200 文字に切ったもの (実測)。pr-dispatch.sh の指示は "/<skill> <PR の URL か issue の番号と承認時刻>" の後に "(<launch_mark>…" が続く。
@@ -212,7 +214,7 @@ collect() {
                bg_shell: (if $bg == "true" then true elif $bg == "false" then false else null end),
                orca: {ok: $orca_ok, found: ($a != null), state: $a.state, workspace_status: $a.workspace_status,
                       auto: $a.auto,
-                      sub_states: [$o.result.worktrees[]?.agents[]? | select($pane != "" and .parentPaneKey == $pane) | .state]}}'
+                      sub_states: [$o.result.worktrees[]?.agents[]? | select($pane != "" and .parentPaneKey == $pane) | .state]}}' <<<"$orca_json"
     done
 }
 
@@ -498,7 +500,7 @@ stop_each() { # stop_each <manual|list|on> <行>
         # 前の 1 本の終了待ちの間に再開されることがあるので、送る直前に 1 本ずつ取り直す
         [[ "$pid" =~ ^[0-9]+$ ]] || { log "skip pid=$pid: not a pid"; continue; }
         row=$(collect "$pid" | judge | sched)
-        terms=$(orca terminal list --json 2>/dev/null)
+        terms=$(orca terminal list --limit 1000 --json 2>/dev/null)
         agent=$(jq -r '.agent // "?"' <<<"$row" 2>/dev/null)
         if [ -z "$row" ]; then log "skip pid=$pid: not running"; continue; fi
         reason=$(jq -r '.reason // empty' <<<"$row")

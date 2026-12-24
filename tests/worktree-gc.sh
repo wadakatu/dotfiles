@@ -63,6 +63,8 @@ case "$1 $2" in
         echo "{\"result\": {\"runtime\": {\"reachable\": $r}}}" ;;
     "worktree ps")
         [ -f "$FAKE/ps-fail" ] && exit 1
+        # 本物の一覧は --limit が無いと 200 件で切れる。付け忘れた呼び出しには、切れた一覧を返す。
+        case "$*" in *--limit*) ;; *) echo '{"ok": true, "result": {"truncated": true, "worktrees": []}}'; exit 0 ;; esac
         n=$(($(cat "$FAKE/ps-count" 2>/dev/null || echo 0) + 1)); echo "$n" >"$FAKE/ps-count"
         # spawn-at-ps2 があれば、2 回目 (削除の直前) に、そこに書かれたパスを cwd にしたプロセスを起こす。
         if [ "$n" = 2 ] && [ -f "$FAKE/spawn-at-ps2" ]; then
@@ -84,7 +86,7 @@ case "$1 $2" in
             echo $! >"$FAKE/spawned.pid"
             sleep 1
         fi
-        cat "$FAKE/list.json" ;;
+        case "$*" in *--limit*) cat "$FAKE/list.json" ;; *) echo '{"ok": true, "result": {"truncated": true, "worktrees": []}}' ;; esac ;;
     "worktree rm")
         wt=${4#path:}; echo "$wt" >>"$FAKE/rm-calls"; echo "rm $wt" >>"$FAKE/order"
         [ -f "$FAKE/rm-fail" ] && { echo '{"ok": false}'; exit 0; }
