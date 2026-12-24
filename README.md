@@ -272,7 +272,8 @@ chmod +x ~/.claude/hooks/*.sh
 
 `settings.json` にはステータスライン、権限ルール、フック登録がまとまっている。
 `branch-guard.sh`（保護ブランチ main / master / dev 上での `git commit` / `git push` と、
-保護ブランチを push 先に指名するコマンドをブロックする PreToolUse フック）も
+保護ブランチを push 先に指名するコマンド、セッションの根と別のリポの主 checkout での
+`git commit` / `git switch` / `git checkout <branch>` をブロックする PreToolUse フック）も
 登録済みなので、コピー以外の手作業は不要。
 
 `~/.claude/settings.private.json` は公開しない設定を置く overlay。`autoMode` の社内向け
@@ -513,7 +514,7 @@ ps に居ない pid、`stat` の失敗、数字でない時刻、今より先の
 `off` では `ps`・`stat`・`sysctl` を呼ばない。シェル自体は止めない。
 
 規則 `scratch_worktrees`（`RULE_scratch_worktrees`）は、セッションが scratchpad の中に `git worktree add` で作って残した、どのリポの worktree でも
-（別のリポへのコミットは `<scratchpad>/wt/<名前>` で行う。`agents/claude/rules/sibling-repo-commits.md`）、PR が閉じた後に消す。
+（別のリポの主 checkout での commit は branch-guard が止め、`<scratchpad>/wt/<名前>` の worktree へ案内する）、PR が閉じた後に消す。
 Claude Code が自分で掃除するのは自分が作った印の在る worktree だけで（https://code.claude.com/docs/en/worktrees.md ）、scratchpad が消えても
 git の登録とブランチの占有は残る（https://code.claude.com/docs/en/claude-directory.md ）。探すのは `SCRATCH_WT_GLOB`
 （既定 `/private/tmp/claude-<uid>/*/*/scratchpad/wt/*`。空白を含むパターンは使えない。`/tmp/…` のように symlink を通るパスも書けるが、判定と台帳は symlink を解いた物理パスで行う）に当たるディレクトリのうち linked worktree だけ
