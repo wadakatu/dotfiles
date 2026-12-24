@@ -55,6 +55,8 @@ MAX_ATTEMPTS="${MAX_ATTEMPTS:-3}"
 LAUNCHES_FILE="$STATE_ROOT/pr-dispatch/launches.tsv"
 # あれば、再開と起動を全部止める (ボードの更新は続ける)。
 BRAKE_FILE="$STATE_ROOT/pr-dispatch/BRAKE"
+# 続けて最後まで回れなかった回数。回り始めに 1 足し、最後まで回ったら消す。見送った回も、途中で落ちた回も残る。
+UNFINISHED_FILE="$STATE_ROOT/pr-dispatch/unfinished"
 # agent-resume.sh の状態。指示を渡して再開したタブの記録 (resume-pending.tsv) と、セッションの印 (sessions/)。
 RESUME_STATE_DIR="$STATE_ROOT/agent-resume"
 PENDING_FILE="$RESUME_STATE_DIR/resume-pending.tsv"
@@ -269,6 +271,18 @@ if ! orca status --json 2>/dev/null | jq -e '.result.runtime.reachable == true' 
     exit 0
 fi
 
+# 止まっていても外からは「することが無かった」と同じに見えるので、10 回 (約 30 分) 続いたら、その日 1 回だけ知らせる。
+# Orca を終了している間 (上の exit) は、普段の状態なので数えない。
+if [ "$DRY_RUN" != "1" ]; then
+    mkdir -p "${UNFINISHED_FILE%/*}"
+    unfinished=$(cat "$UNFINISHED_FILE" 2>/dev/null || echo 0)
+    echo $((unfinished + 1)) >"$UNFINISHED_FILE"
+    if [ "$unfinished" -ge 10 ] && [ "$(cat "$UNFINISHED_FILE.notified" 2>/dev/null)" != "$(date +%F)" ] &&
+        osascript -e 'display notification "PR の自動対応が、続けて 10 回以上、最後まで動いていません。理由は ~/Library/Logs/pr-dispatch.log" with title "pr-dispatch"' >/dev/null 2>&1; then
+        date +%F >"$UNFINISHED_FILE.notified"
+    fi
+fi
+
 # ---- 再開。観測より先に動かす ----
 # ロックは持ったまま渡す (agent-resume.sh は自分では取らない)。失敗しても続ける。
 # ロックが指すのは自分の pid だけなので、自分だけが落ちて子が残ると、次の回がロックを回収して子と並んで動く。
@@ -329,6 +343,7 @@ fi
 
 if [ -z "$worktrees" ] && [ -z "$mains" ]; then
     log "Orca の worktree が無い。終了"
+    [ "$DRY_RUN" = "1" ] || rm -f "$UNFINISHED_FILE"
     exit 0
 fi
 
@@ -1313,3 +1328,4 @@ done < <(jq -r --arg root "$ORCA_ROOT" '
 if [ "$launched" -gt 0 ] || [ "$flagged" -gt 0 ]; then
     log "完了 (起動: $launched, ボード: $flagged)"
 fi
+[ "$DRY_RUN" = "1" ] || rm -f "$UNFINISHED_FILE"

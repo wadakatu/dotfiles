@@ -118,10 +118,12 @@ else
     exec /bin/date "$@"
 fi
 EOF
+# 通知は出さずに記録する (CI の ubuntu には osascript が無く、手元では本物の通知が出てしまう)。
+printf '#!/usr/bin/env bash\necho "osascript $*" >>"$FAKE/calls"\n[ ! -e "$FAKE/notify-down" ]\n' >"$base/bin/osascript"
 chmod +x "$base/bin"/*
 export PATH="$base/bin:$PATH"
 # 本物の orca や gh に届くと、手元のエージェントを起動してしまう。偽物が先に効いていなければ止める。
-for c in orca gh sysctl date; do
+for c in orca gh sysctl date osascript; do
     [ "$(command -v "$c")" = "$base/bin/$c" ] || { echo "偽の $c が効いていない。中止"; exit 1; }
 done
 
@@ -269,6 +271,43 @@ for broken in orca-down gh-down list.json.rc ps.json.rc; do
     check "exit 0" [ "$rc" = 0 ]
     check "起動しない" no_launch
 done
+
+setup "最後まで回れない回が続いたら、1 日 1 回だけ知らせる"
+wt a feat-a in-progress
+unfinished="$S/unfinished"
+echo 1 >"$FAKE/ps.json.rc"
+run
+check "見送った回を数える" [ "$(cat "$unfinished")" = 1 ]
+echo 9 >"$unfinished"
+run
+check "10 回目までは知らせない" not_called osascript
+DRY_RUN=1 run
+check "DRY_RUN は数えない" [ "$(cat "$unfinished")" = 10 ]
+check "DRY_RUN は知らせない" not_called osascript
+touch "$FAKE/orca-down"
+run
+check "Orca が起動していない回は数えない" [ "$(cat "$unfinished")" = 10 ]
+rm "$FAKE/orca-down"
+touch "$FAKE/notify-down"
+run
+check "通知を出せなかった回は、知らせたことにしない" [ ! -e "$unfinished.notified" ]
+rm "$FAKE/notify-down"
+: >"$FAKE/calls"
+run
+check "10 回続いたら知らせる" [ "$(count osascript)" = 1 ]
+run
+check "同じ日にもう一度は知らせない" [ "$(count osascript)" = 1 ]
+echo 2000-01-01 >"$unfinished.notified"
+run
+check "次の日も続いていれば、また知らせる" [ "$(count osascript)" = 2 ]
+rm "$FAKE/ps.json.rc"
+run
+check "最後まで回ったら数え直す" [ ! -e "$unfinished" ]
+
+setup "worktree が 1 つも無い回は、最後まで回ったのと同じ"
+echo 5 >"$S/unfinished"
+run
+check "数え直す" [ ! -e "$S/unfinished" ]
 
 setup "エージェントの一覧が途中で切れている"
 wt a feat-a in-progress
