@@ -334,13 +334,17 @@ fi
 
 # ---- PR の状態を 1 回の問い合わせで取る (検索は worktree のあるリポと、worktree を作るなら登録したリポに絞る) ----
 repos=$(printf '%s%s' "$worktrees" "$mains" | cut -f1 | sort -u | sed 's/^/repo:/' | tr '\n' ' ')
-search="is:pr is:open draft:false archived:false author:$me $repos"
-# 100 件を超えても全部読む。--paginate は、$endCursor を受け取り pageInfo を返す query を、ページごとに打ち直す
+# 並び順を決めておく。決めないと、ページを読む間に順が変わり、境目の PR が二重に出たり抜けたりする。
+search="is:pr is:open draft:false archived:false author:$me sort:created-desc $repos"
+# 何ページあっても全部読む。--paginate は、$endCursor を受け取り pageInfo を返す query を、ページごとに打ち直す
 # (https://cli.github.com/manual/gh_api)。出力はページごとの JSON が並ぶ。
+# 1 ページは 25 件にする。mergeable・CI・レビューを一度に引くので 1 件が重く、100 件だと GitHub が
+# "Resource limits for this query exceeded" で断る (2026-12-24 に 130 件で実測。100 件は 3 回中 2 回失敗、25 件は失敗なし)。
+# スレッドは 50 件まで。利用枠の消費がこの数に比例し、100 件だと 3 分ごとの実行だけで 1 時間の枠の 6 割を使う。
 # shellcheck disable=SC2016  # $q と $endCursor は GraphQL の変数。シェルに展開させない
 prs_json=$(gh api graphql --paginate -f q="$search" -f query='
 query($q: String!, $endCursor: String) {
-  search(query: $q, type: ISSUE, first: 100, after: $endCursor) {
+  search(query: $q, type: ISSUE, first: 25, after: $endCursor) {
     pageInfo { hasNextPage endCursor }
     nodes {
       ... on PullRequest {
@@ -357,7 +361,7 @@ query($q: String!, $endCursor: String) {
         autoMergeRequest { enabledAt }
         repository { nameWithOwner }
         commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
-        reviewThreads(first: 100) {
+        reviewThreads(first: 50) {
           pageInfo { hasNextPage }
           nodes { isResolved comments(last: 1) { nodes { id author { login } } } }
         }
@@ -370,7 +374,7 @@ query($q: String!, $endCursor: String) {
 }
 # 未対応のレビュー = 未解決のスレッドのうち、最後の発言が自分以外のもの。その発言 ID の並びを状態に使う。
 # 無いときは "-"。空欄にすると read がタブの連続を 1 つに詰め、後ろの列がずれる。
-# スレッドが 100 を超えて全部は読めていないときは "?" (未対応が無いとは言えないので、その PR には何もしない)。
+# スレッドが 50 を超えて全部は読めていないときは "?" (未対応が無いとは言えないので、その PR には何もしない)。
 # 検索は author で絞っているが、返ってきた PR の author も確かめる (他人の PR に worktree を作ったり、エージェントを起動したりしない)。
 prs=$(jq -r --arg me "$me" '.data.search.nodes[] | select(.author.login == $me)
     | [ .repository.nameWithOwner, .headRefName, (.number | tostring), .url, .headRefOid, .mergeable,
@@ -585,7 +589,7 @@ while IFS=$'\t' read -r slug branch num url head mergeable ci threads merge_stat
     elif [ "$ci" = "FAILURE" ] || [ "$ci" = "ERROR" ]; then
         action="fix-ci"; sig="$head"
     elif [ "$threads" = "?" ]; then
-        vlog "keep  $pr (レビューのスレッドが 100 を超えて全部は読めない。何もしない)"
+        vlog "keep  $pr (レビューのスレッドが 50 を超えて全部は読めない。何もしない)"
         continue
     elif [ "$threads" != "-" ]; then
         action="review-pr-comments"; sig="$head:$threads"
