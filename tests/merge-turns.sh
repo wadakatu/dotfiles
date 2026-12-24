@@ -19,16 +19,21 @@ cat >"$base/bin/gh" <<'GH'
 case "$*" in
     "api user"*) echo me ;;
     *search/issues*) echo "$*" >>"$FAKE/calls"; jq -r .id "$FAKE/all.jsonl" ;;
-    *"title body"*)
-        # 頼まれた ID の分だけを返す。error があれば、その ID を含む束だけ断る。
-        [ ! -f "$FAKE/error" ] || [[ "$*" != *"ids[]=$(cat "$FAKE/error") "* ]] || { echo "Resource limits for this query exceeded" >&2; exit 1; }
-        printf '%s\n' "$@" | sed -n 's/^ids\[\]=//p' | jq -cR . | jq -cs --slurpfile all "$FAKE/all.jsonl" '. as $ids | $all[] | select(.id | IN($ids[]))' ;;
-    *"nodes(ids:"*) cat "$FAKE/recheck.json" ;;
+    *"nodes(ids:"*)
+        # 頼まれた ID の分だけを返す。after 回 (無ければ 1 回) 聞かれた後は then の値に変える (GitHub の計算が終わった)。
+        # 本物と同じく、25 本を超える束は断る。error があれば、その ID を含む束も断る。
+        printf '%s\n' "$@" | sed -n 's/^ids\[\]=//p' >"$FAKE/req.$$"
+        [ "$(wc -l <"$FAKE/req.$$")" -le 25 ] && ! grep -qxFf "$FAKE/error" "$FAKE/req.$$" || { echo "Resource limits for this query exceeded" >&2; exit 1; }
+        jq -c --rawfile req "$FAKE/req.$$" --rawfile asked "$FAKE/asked" 'select(.id | IN($req | split("\n")[]))
+            | . as $pr | if ([$asked | split("\n")[] | select(. == $pr.id)] | length) >= (.after // 1) then . + .then else . end' "$FAKE/all.jsonl"
+        cat "$FAKE/req.$$" >>"$FAKE/asked" ;;
     *) exit 1 ;;
 esac
 GH
 chmod +x "$base/bin/gh"
 export PATH="$base/bin:$PATH"
+: >"$FAKE/error"
+: >"$FAKE/asked"
 
 # pr <番号> <jq で当てる変更>: 押すだけの PR を元に、変えたい所だけ変える
 pr() {
@@ -57,16 +62,16 @@ turn() { [ "$(LC_ALL=C awk -F'\t' -v n="$1" '$3 == n { print $1 }' "$base/out")"
     pr 11 '.mergeStateStatus = "BEHIND"'
     pr 12 '.repository.nameWithOwner = "o/prod"'
     pr 13 '.mergeStateStatus = "BLOCKED" | .reviewDecision = "REVIEW_REQUIRED" | .repository.owner.login = "me" | .repository.nameWithOwner = "me/x"'
-    pr 14 '.mergeable = "UNKNOWN" | .mergeStateStatus = "UNKNOWN"'
+    pr 14 '.mergeable = "UNKNOWN" | .mergeStateStatus = "UNKNOWN" | .then = {mergeable: "MERGEABLE", mergeStateStatus: "CLEAN"}'
     pr 15 '.mergeable = "UNKNOWN" | .mergeStateStatus = "UNKNOWN"'
     pr 16 '.repository.viewerDefaultMergeMethod = "SQUASH" | .title = "a\tb" | .body = "## 概要\nRefs #98\n先に入力を検査する\n- o/b#99 を先に apply する\r\nhttps://github.com/o/b/pull/7 がマージされたら押す\n#5 の後\n#6 の後"'
     pr 17 '.commits.nodes[0].commit.statusCheckRollup = null'
     pr 18 '.mergeStateStatus = "BLOCKED"'
     pr 19 '.repository.viewerPermission = "READ" | .repository.nameWithOwner = "oss/x"'
-    for n in $(seq 101 130); do pr "$n" '.isDraft = true'; done # 1 束 (25 本) を超える数にする
+    # 初回も取り直しも、1 束 (25 本) を超える数にする。base が動いた直後は、全部が計算中になる
+    for n in $(seq 101 129); do pr "$n" '.baseRefName = "feat/parent" | .mergeable = "UNKNOWN" | .then = {mergeable: "MERGEABLE"}'; done
+    pr 130 '.mergeable = "UNKNOWN" | .mergeStateStatus = "UNKNOWN" | .after = 3 | .then = {mergeable: "MERGEABLE", mergeStateStatus: "CLEAN"}'
 } >"$FAKE/all.jsonl"
-# 偽の gh は -q を解釈しないので、取り直しの答えは絞った後の形で置く
-echo '{"ID14": {"mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN"}, "ID15": {"mergeable": "UNKNOWN", "mergeStateStatus": "UNKNOWN"}}' >"$FAKE/recheck.json"
 printf '# 注記\nO/Prod\tマージで本番に反映\n' >"$MERGE_HOLD_FILE" # GitHub の返す名前 (o/prod) と大文字小文字を変えておく
 
 bash "$script" >"$base/out" 2>"$base/err"
@@ -87,7 +92,7 @@ check "自分のリポで承認が要るもの" turn 13 "GitHub で押す"
 check "計算中だったものは、取り直した状態で出す" turn 14 押すだけ
 check "取り直しても計算中" turn 15 "不明(UNKNOWN)"
 check "束が 2 つ以上でも全部出る" [ "$(grep -c "$(printf '\t')" "$base/out")" = 49 ]
-check "番ごとの本数を最後に出す" grep -qxF '# 下書き 31、押すだけ 4、承認待ち 2、CI 待ち 1、CI 赤 1、GitHub で押す 1、不明(BLOCKED) 1、不明(UNKNOWN) 1、依頼なし 1、別枠(マージで本番に反映) 1、指摘対応 1、相手のリポ 1、積み 1、衝突 1、追従 1' "$base/out"
+check "番ごとの本数を最後に出す" grep -qxF '# 積み 30、押すだけ 5、承認待ち 2、CI 待ち 1、CI 赤 1、GitHub で押す 1、下書き 1、不明(BLOCKED) 1、不明(UNKNOWN) 1、依頼なし 1、別枠(マージで本番に反映) 1、指摘対応 1、相手のリポ 1、衝突 1、追従 1' "$base/out"
 check "方法はリポの既定、題名のタブは空白にする" has "$(printf '押すだけ\to/a\t16\tsha16\tsquash\t+1/-2\t-\ta b')"
 check "ほかの PR との順番に触れた行を添える" has "> - o/b#99 を先に apply する"
 check "番号だけの行と、順番の言葉だけの行は添えない" [ "$(grep -cE '^> (Refs|先に入力)' "$base/out")" = 0 ]
@@ -95,7 +100,7 @@ check "書き込めないリポの PR は押すだけにしない" turn 19 相�
 check "添えるのは 3 行まで" [ "$(grep -c '^> ' "$base/out")" = 3 ]
 check "CI の無いリポ" turn 17 押すだけ
 check "理由の分からない BLOCKED は押すだけにしない" turn 18 "不明(BLOCKED)"
-check "同じリポの押すだけは、作成の古い順" [ "$(LC_ALL=C awk -F'\t' '$1 == "押すだけ" { printf "%s ", $3 }' "$base/out")" = "1 14 16 17 " ]
+check "同じリポの押すだけは、作成の古い順" [ "$(LC_ALL=C awk -F'\t' '$1 == "押すだけ" { printf "%s ", $3 }' "$base/out")" = "1 130 14 16 17 " ]
 
 : >"$FAKE/calls"
 bash "$script" o/a o/b >/dev/null 2>&1
