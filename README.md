@@ -51,7 +51,7 @@ Nix由来のパッケージと設定は `flake.lock` で固定する。Homebrew 
 │   │   ├── friction-report.py # N 日間の空振り・摩擦 (拒否、日本語を含まない応答、Bash の失敗、compaction など) を数える
 │   │   │                   # 設定を変える前後の比較用。--until で期間を固定、--self-check で判定の自己チェック
 │   │   ├── agents/       # エージェント定義: orchestrator Explore
-│   │   ├── skills/       # Claude Code だけ: catch-up issue-queue issue-worker review-pr-comments
+│   │   ├── skills/       # Claude Code だけ: catch-up issue-queue issue-worker merge review-pr-comments
 │   │   └── hooks/        # branch-guard.sh question-guard.sh session-marker.sh herdr-agent-state.sh mise-shims-first.sh
 │   └── codex/
 │       ├── AGENTS.md     # Codex のグローバル指示
@@ -275,6 +275,10 @@ chmod +x ~/.claude/hooks/*.sh
 保護ブランチを push 先に指名するコマンドをブロックする PreToolUse フック）も
 登録済みなので、コピー以外の手作業は不要。
 
+マージは人が決める。Claude Code では `gh pr merge` を `ask` に置き、自動モードでも実行の直前に確認画面を出す
+（[Permissions](https://code.claude.com/docs/en/permissions)）。`--auto` と `--admin` は `deny`。押すだけの PR を集めて見せるのは `/merge`。
+規則はコマンドの文字列に当たるもので、スクリプトの中や別の書き方までは止めない。
+
 `~/.claude/settings.private.json` は公開しない設定を置く overlay。`autoMode` の社内向け
 ルールや `skipDangerousModePermissionPrompt` のようなマシン固有の安全設定はここに書き、
 上の `jq` がリポジトリ側の `settings.json` に重ねて `~/.claude/settings.json` を作る
@@ -300,6 +304,7 @@ hooks.state、plugins、tui、desktop、`notify` など）が混ざるので、�
 |---|---|---|
 | `agents/codex/config.toml` | `/etc/codex/config.toml` | nix-darwin `environment.etc`（`modules/codex.nix`） |
 | `agents/claude/hooks/branch-guard.sh` | `/etc/codex/hooks.json` の PreToolUse | 同上。スクリプトは store に固定 |
+| `agents/codex/rules/` | `/etc/codex/rules` | 同上。フォルダごと張る（ファイルごとの symlink は、Codex が黙って読み飛ばす） |
 | `agents/codex/AGENTS.md` | `~/.codex/AGENTS.md` | Home Manager の out-of-store symlink |
 
 通常は [GPT-6.3 Astra](https://learn.chatgpt.com/docs/models?surface=cli) を Medium で使う。
@@ -316,6 +321,7 @@ CLI では [`/model --reasoning=persistent`](https://learn.chatgpt.com/docs/deve
   確認: `codex sandbox -P local-dev -- curl -sS -o /dev/null -w '%{http_code}' https://example.com` が 403 で失敗すればよい。
 - system 層の hook は managed 扱いで、`/hooks` の trust が要らず、`/hooks` から無効化もできない
   （[Hooks](https://learn.chatgpt.com/docs/hooks)）。branch-guard を直したら rebuild で反映する。
+- `gh pr merge` は規則で実行できない（マージは人が決める）。確認: `codex execpolicy check --rules /etc/codex/rules/merge.rules gh pr merge 1` が `forbidden`。
 - 確認: `codex --strict-config doctor --summary` の `config` が ✓（知らないキーがあると ⚠）、TUI の `/status` と `/hooks`。
 
 重複チェック（何も出なければよい）:
