@@ -229,7 +229,7 @@ while IFS=$'\t' read -r wtid wt; do
         log "failed to reopen $sid → $wt (次の回にもう一度試す)"
     fi
     sleep "$LAUNCH_INTERVAL"
-done < <(orca worktree ps --json 2>/dev/null | jq -r '
+done < <(orca worktree ps --limit 1000 --json 2>/dev/null | jq -r '
     (.result.worktrees // .result)[]?
     | select((.isMainWorktree | not) and .workspaceStatus == "needs-decision" and (.liveTerminalCount // 0) == 0)
     | [.worktreeId, .path] | @tsv')

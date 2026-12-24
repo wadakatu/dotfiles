@@ -18,7 +18,7 @@ input=$(cat)
 last=$(jq -r '.last_assistant_message // ""' <<<"$input" | awk 'NF' | tail -n 1)
 printf '%s' "$last" | grep -Eq '[?？][[:space:]）)」』*]*$' || exit 0
 
-status=$(orca worktree ps --json 2>/dev/null |
+status=$(orca worktree ps --limit 1000 --json 2>/dev/null | # --limit が無いと 200 件で切れる
     jq -r --arg id "$ORCA_WORKTREE_ID" '(.result.worktrees // .result)[]? | select(.worktreeId == $id) | .workspaceStatus // ""')
 [ "$status" = "needs-decision" ] && exit 0
 

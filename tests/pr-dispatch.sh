@@ -40,10 +40,11 @@ echo "orca $*" >>"$FAKE/calls"
 reply() { cat "$FAKE/$1" 2>/dev/null; exit "$(cat "$FAKE/$1.rc" 2>/dev/null || echo 0)"; }
 case "$1 $2" in
     "status --json") [ -e "$FAKE/orca-down" ] && exit 1; echo '{"result":{"runtime":{"reachable":true}}}' ;;
-    "worktree list") reply list.json ;;
-    "worktree ps") reply ps.json ;;
+    # 本物の一覧は --limit が無いと 200 件で切れる。付け忘れた呼び出しには、切れた一覧を返す。
+    "worktree list") case "$*" in *--limit*) reply list.json ;; *) echo '{"result":{"worktrees":[],"truncated":true}}' ;; esac ;;
+    "worktree ps") case "$*" in *--limit*) reply ps.json ;; *) echo '{"result":{"worktrees":[],"truncated":true}}' ;; esac ;;
     "worktree set") reply set.json ;;
-    "terminal list") reply terms.json ;;
+    "terminal list") case "$*" in *--limit* | *--worktree*) reply terms.json ;; *) echo '{"result":{"terminals":[],"truncated":true}}' ;; esac ;;
     "terminal read") cat "$FAKE/read.json" 2>/dev/null || echo '{"result":{"terminal":{"tail":[]}}}' ;;
     "repo show") cat "$FAKE/repo.json" 2>/dev/null || echo '{"result":{"repo":{"hookSettings":{"scripts":{"setup":""}}}}}' ;;
     "terminal create") echo '{"ok":true,"result":{"terminal":{"handle":"term_new","paneKey":"tabn:leafn"}}}' ;;

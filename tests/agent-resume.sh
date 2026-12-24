@@ -30,7 +30,9 @@ case "$1 $2" in
         cat "$FAKE/create-response" 2>/dev/null
         exit "$(cat "$FAKE/create-rc" 2>/dev/null || echo 0)"
         ;;
-    "worktree ps") cat "$FAKE/ps.json" ;;
+    "worktree ps")
+        # 本物の一覧は --limit が無いと 200 件で切れる。付け忘れた呼び出しには、切れた一覧を返す。
+        case "$*" in *--limit*) cat "$FAKE/ps.json" ;; *) echo '{"result":{"worktrees":[],"truncated":true}}' ;; esac ;;
     *) echo '{"ok":true}' ;;
 esac
 EOF
