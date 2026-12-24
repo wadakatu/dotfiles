@@ -155,7 +155,7 @@ wt() {
 p() { echo "$ORCA_ROOT/r/$1"; }
 # agent <state> [paneKey] [prompt] [stateStartedAt (ミリ秒)]
 agent() { jq -cn --arg s "$1" --arg k "${2:-t0:l0}" --arg q "${3-x}" --argjson at "${4:-1}" '[{state: $s, paneKey: $k, prompt: $q, stateStartedAt: $at, updatedAt: $at}]'; }
-# pr <番号> <branch> <mergeable> <CI> <mergeStateStatus> [未対応のコメント ID] [スレッドが 100 を超えるか] [head の SHA]
+# pr <番号> <branch> <mergeable> <CI> <mergeStateStatus> [未対応のコメント ID] [スレッドが 50 を超えるか] [head の SHA]
 # 環境変数: PR_AUTHOR (既定 me)、PR_CREATED (既定は今日)、PR_CROSS (fork からなら true)
 pr() {
     jq -cn --argjson n "$1" --arg b "$2" --arg m "$3" --arg ci "$4" --arg ms "$5" --arg c "${6:-}" --argjson more "${7:-false}" --arg sha "${8:-sha$1}" \
@@ -214,6 +214,11 @@ run
 check "同じ値" called "(pr-dispatch による自動起動 $(head -1 "$S/launches.tsv" | cut -f1)。"
 check "開いている PR を全ページ読む指定で問い合わせる" called "gh api graphql --paginate -f q=is:pr is:open"
 check "クローズ済みの PR も全ページ読む指定で問い合わせる" called "gh api graphql --paginate -f q=is:pr is:closed"
+# 開いている PR の問い合わせは 1 件が重く、1 ページ 100 件だと GitHub が「Resource limits for this query exceeded」で断る。
+# 断られた回は何も起動しないので、件数を戻すと、PR が溜まったときほど自動の対応が止まる。
+page_size=$(sed -n '/draft:false/,/^}/s/.*type: ISSUE, first: \([0-9]*\).*/\1/p' "$FAKE/calls" | head -1)
+check "開いている PR は 1 ページ 25 件までで問い合わせる" [ "${page_size:-999}" -le 25 ]
+check "ページをまたいで取りこぼさないよう、並び順を決めて問い合わせる" grep -q 'draft:false.*sort:created-desc' "$FAKE/calls"
 run
 check "同じ状態には起動し直さない" [ "$(count 'agent launch')" = 1 ]
 
@@ -247,7 +252,7 @@ run
 check "1 ページ目" launched a
 check "2 ページ目" launched b
 
-setup "レビューのスレッドが 100 を超える"
+setup "レビューのスレッドが 50 を超える"
 wt a feat-a in-progress
 pr 1 feat-a MERGEABLE SUCCESS CLEAN "" true
 run
