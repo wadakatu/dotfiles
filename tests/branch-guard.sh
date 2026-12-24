@@ -72,6 +72,19 @@ check 2 "$main" "cd $feat && git switch main && git commit -m x"
 check 2 "$main" "cd $feat && git branch -M main && git commit -m x"
 check 2 "$main" "cd $feat && git commit -m x && cd $main && git commit -m y"
 check 2 "$main" "cd $tmp/missing && git commit -m x; git commit -m y"
+# vendor を別の checkout への symlink にしない
+check 2 "$feat" 'ln -s ../main/vendor vendor'
+check 2 "$feat" 'ln -sfn "/abs/main/vendor/" ./vendor'
+check 2 "$feat" 'ln -s /abs/main/vendor .'
+check 2 "$feat" 'cd app && ln --symbolic ../../main/vendor vendor && ls'
+check 2 "$feat" "true; ln -s '../main/vendor' vendor"
+check 2 "$feat" 'ln -s "$(realpath ../main/vendor)" vendor'
+check 2 "$feat" 'if [ ! -e vendor ]; then ln -s ../main/vendor vendor; fi'
+check 2 "$feat" '(cd app && /bin/ln -s ../main/vendor vendor)'
+check 0 "$feat" 'ln -s ../main/node_modules node_modules'
+check 0 "$feat" 'ln -s ../main/vendor-cache cache'
+check 0 "$feat" 'cp -a ../main/vendor vendor'
+check 0 "$feat" 'ln ../main/vendor/autoload.php x'
 # 止めたときは git -C での書き直しを案内する
 msg=$(jq -nc --arg c 'git commit -m x' --arg d "$main" '{tool_input: {command: $c}, cwd: $d}' | sh "$hook" 2>&1 >/dev/null)
 case $msg in
